@@ -1,0 +1,99 @@
+namespace bs_ai
+
+/// Cursor/activity sample for Camtasia-style SmartFocus (AI Auto Zoom & Pan).
+@derive(Copy)
+pub struct FocusSample {
+    pub time_ms: u64 = 0
+    /// Normalized screen coordinates in [-0.5, 0.5]
+    pub norm_x: f64 = 0.0
+    pub norm_y: f64 = 0.0
+    pub click_intensity: f64 = 0.0
+    pub motion_delta: f64 = 0.0
+}
+
+pub struct SmartFocusPlan {
+    pub times_ms: Vec<u64> = []
+    pub focus_x: Vec<f64> = []
+    pub focus_y: Vec<f64> = []
+    pub scores: Vec<f64> = []
+    pub zoom_scale: f64 = 1.45
+}
+
+/// Pure-Blood SmartFocus engine powered by `BloodSpark v0.1.2` (`StoragePool` + AVX2 SIMD MLP).
+/// Scores cursor/click activity samples with zero external ML runtimes and emits smooth zoom/pan targets.
+pub fn compute_smart_focus(samples: [FocusSample], canvas_w: u64, canvas_h: u64) -> SmartFocusPlan {
+    let plan = SmartFocusPlan { zoom_scale: 1.45 }
+    if samples.is_empty() {
+        return plan
+    }
+
+    let pool = bloodspark.pool_with_capacity(64u64, 4096u64, 256u64)
+    let init_res = provide { bloodspark.rng.SeededRandom(2026u64) } {
+        try {
+            let l1 = bloodspark.linear_init_f32(mut pool, 4u64, 8u64)?
+            let l2 = bloodspark.linear_init_f32(mut pool, 8u64, 1u64)?
+            Option.Some((l1, l2))
+        } catch {
+            _ => .None
+        }
+    }
+
+    let mark = bloodspark.pool_mark(pool)
+    for s in samples {
+        let ml_score = 0.5
+        if init_res is .Some((l1, l2)) {
+            let scored = try {
+                let x = bloodspark.from_slice_f32(
+                    mut pool,
+                    [1u64, 4u64],
+                    [s.norm_x.to_f32(), s.norm_y.to_f32(), s.click_intensity.to_f32(), s.motion_delta.to_f32()]
+                )?
+                let h = bloodspark.linear_eval(mut pool, l1, x)?
+                let h_act = bloodspark.relu(mut pool, h)?
+                let out = bloodspark.linear_eval(mut pool, l2, h_act)?
+                let raw = bloodspark.get_f32(pool, out, [0u64, 0u64])?.to_f64()
+                bloodspark.pool_reset(mut pool, mark)
+                1.0 / (1.0 + std.f64.exp(-raw))
+            } catch {
+                _ => {
+                    bloodspark.pool_reset(mut pool, mark)
+                    0.5
+                }
+            }
+            ml_score = scored
+        }
+
+        // Combine BloodSpark MLP attention score with click salience
+        let salience = std.num.clamp(0.45 * ml_score + 0.55 * s.click_intensity, 0.0, 1.0)
+        if salience >= 0.45 {
+            plan.times_ms.push(s.time_ms)
+            plan.focus_x.push(-s.norm_x * canvas_w.to_f64() * 0.45)
+            plan.focus_y.push(-s.norm_y * canvas_h.to_f64() * 0.45)
+            plan.scores.push(salience)
+        }
+    }
+    plan
+}
+
+/// Generates a realistic SmartFocus demo plan for the currently selected clip.
+pub fn demo_smart_focus_for_clip(clip_duration_ms: u64, canvas_w: u64, canvas_h: u64) -> SmartFocusPlan {
+    let q1 = clip_duration_ms / 4u64
+    let q2 = clip_duration_ms / 2u64
+    let q3 = (clip_duration_ms * 3u64) / 4u64
+    let samples: Vec<FocusSample> = [
+        FocusSample { time_ms: 0u64, norm_x: 0.0, norm_y: 0.0, click_intensity: 0.8, motion_delta: 0.1 }
+        FocusSample { time_ms: q1, norm_x: -0.22, norm_y: -0.15, click_intensity: 0.95, motion_delta: 0.6 }
+        FocusSample { time_ms: q2, norm_x: 0.24, norm_y: 0.12, click_intensity: 0.9, motion_delta: 0.5 }
+        FocusSample { time_ms: q3, norm_x: 0.0, norm_y: 0.0, click_intensity: 0.85, motion_delta: 0.2 }
+    ]
+    compute_smart_focus(samples.view_of(), canvas_w, canvas_h)
+}
+
+/// Pure-Blood service contracts for Phase 2+ GPU ML (BloodSpark v0.2-v0.4 / WGSL Compute).
+pub service TranscribeService {
+    fn transcribe_pcm(samples: [f32], sample_rate: u64) -> Vec<bs_core.CaptionCue>
+}
+
+pub service MatteService {
+    fn extract_alpha_mask(width: u64, height: u64, rgba: [u8]) -> Vec<u8>
+}

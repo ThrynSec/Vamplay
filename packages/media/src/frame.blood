@@ -1,0 +1,147 @@
+namespace bs_media
+
+/// Packed 8-bit RGBA framebuffer (width * height * 4 bytes, row-major).
+pub struct RgbaFrame {
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub pixels: Vec<u8> = []
+}
+
+pub fn RgbaFrame.solid(w: u64, h: u64, r: u8, g: u8, b: u8, a: u8) -> RgbaFrame {
+    let total = w * h * 4u64
+    let px: Vec<u8> = Vec.with_capacity(total)
+    for _ in 0u64..(w * h) {
+        px.push(r)
+        px.push(g)
+        px.push(b)
+        px.push(a)
+    }
+    RgbaFrame { width: w, height: h, pixels: move px }
+}
+
+pub fn RgbaFrame.set_pixel(mut f: RgbaFrame, x: u64, y: u64, r: u8, g: u8, b: u8, a: u8) {
+    if x >= f.width || y >= f.height { return }
+    let idx = (y * f.width + x) * 4u64
+    f.pixels[idx] = r
+    f.pixels[idx + 1u64] = g
+    f.pixels[idx + 2u64] = b
+    f.pixels[idx + 3u64] = a
+}
+
+/// Converts 8-bit planar YUV 4:2:0 (from `angiogram.h264.Picture`) to packed RGBA8 (BT.709).
+pub fn yuv420_to_rgba(w: u64, h: u64, y_plane: [u8], u_plane: [u8], v_plane: [u8]) -> RgbaFrame {
+    let px: Vec<u8> = Vec.with_capacity(w * h * 4u64)
+    let cw = (w + 1u64) / 2u64
+    for row in 0u64..h {
+        let cy = row / 2u64
+        for col in 0u64..w {
+            let yi = row * w + col
+            let ci = cy * cw + (col / 2u64)
+            let yv = if yi < y_plane.len() { y_plane[yi].to_f64() } else { 16.0 }
+            let uv = if ci < u_plane.len() { u_plane[ci].to_f64() - 128.0 } else { 0.0 }
+            let vv = if ci < v_plane.len() { v_plane[ci].to_f64() - 128.0 } else { 0.0 }
+
+            let c = 1.164 * (yv - 16.0)
+            let r = std.num.clamp(c + 1.793 * vv, 0.0, 255.0).to_u8()
+            let g = std.num.clamp(c - 0.213 * uv - 0.533 * vv, 0.0, 255.0).to_u8()
+            let b = std.num.clamp(c + 2.112 * uv, 0.0, 255.0).to_u8()
+            px.push(r)
+            px.push(g)
+            px.push(b)
+            px.push(255u8)
+        }
+    }
+    RgbaFrame { width: w, height: h, pixels: move px }
+}
+
+/// Encodes an RgbaFrame as binary PPM (P6) bytes for zero-dep image sequence export.
+pub fn encode_ppm(frame: RgbaFrame) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(32u64 + frame.width * frame.height * 3u64)
+    out.push_str("P6\n${frame.width} ${frame.height}\n255\n")
+    let n = frame.width * frame.height
+    for i in 0u64..n {
+        let base = i * 4u64
+        out.push_byte(frame.pixels[base])
+        out.push_byte(frame.pixels[base + 1u64])
+        out.push_byte(frame.pixels[base + 2u64])
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Encodes an RgbaFrame as a standard 24-bit Windows BMP file (zero external deps).
+pub fn encode_bmp(frame: RgbaFrame) -> Vec<u8> {
+    let w = frame.width
+    let h = frame.height
+    let row_stride = ((w * 3u64 + 3u64) / 4u64) * 4u64
+    let pixel_bytes = row_stride * h
+    let file_size = 54u64 + pixel_bytes
+    let out = std.bytes.Bytes.with_capacity(file_size)
+
+    // BITMAPFILEHEADER (14 bytes)
+    out.push_byte(0x42u8) // 'B'
+    out.push_byte(0x4du8) // 'M'
+    out.push_u32_le(file_size.to_u32())
+    out.push_u16_le(0u16)
+    out.push_u16_le(0u16)
+    out.push_u32_le(54u32)
+
+    // BITMAPINFOHEADER (40 bytes)
+    out.push_u32_le(40u32)
+    out.push_u32_le(w.to_u32())
+    out.push_u32_le(h.to_u32())
+    out.push_u16_le(1u16)
+    out.push_u16_le(24u16)
+    out.push_u32_le(0u32)
+    out.push_u32_le(pixel_bytes.to_u32())
+    out.push_u32_le(2835u32)
+    out.push_u32_le(2835u32)
+    out.push_u32_le(0u32)
+    out.push_u32_le(0u32)
+
+    // Bottom-up BGR rows
+    let pad = row_stride - w * 3u64
+    for r_inv in 0u64..h {
+        let y = h - 1u64 - r_inv
+        for x in 0u64..w {
+            let idx = (y * w + x) * 4u64
+            out.push_byte(frame.pixels[idx + 2u64])
+            out.push_byte(frame.pixels[idx + 1u64])
+            out.push_byte(frame.pixels[idx])
+        }
+        for _ in 0u64..pad {
+            out.push_byte(0u8)
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Interleaved f32 PCM audio buffer.
+pub struct AudioBuffer {
+    pub sample_rate: u64 = 48000
+    pub channels: u64 = 2
+    pub samples: Vec<f32> = []
+}
+
+/// Computes normalized peak amplitudes [0.0..1.0] across `buckets` for timeline waveform display.
+pub fn compute_waveform_peaks(buf: AudioBuffer, buckets: u64) -> Vec<f32> {
+    if buckets == 0u64 || buf.samples.is_empty() || buf.channels == 0u64 {
+        return []
+    }
+    let total_frames = buf.samples.len() / buf.channels
+    if total_frames == 0u64 { return [] }
+    let peaks: Vec<f32> = Vec.with_capacity(buckets)
+    for b in 0u64..buckets {
+        let f0 = (b * total_frames) / buckets
+        let f1 = std.num.max(f0 + 1u64, ((b + 1u64) * total_frames) / buckets)
+        let peak: f32 = 0.0
+        for f in f0..std.num.min(f1, total_frames) {
+            for ch in 0u64..buf.channels {
+                let s = buf.samples[f * buf.channels + ch]
+                let a = if s < 0.0 { -s } else { s }
+                if a > peak { peak = a }
+            }
+        }
+        peaks.push(std.num.clamp(peak, 0.0, 1.0))
+    }
+    peaks
+}

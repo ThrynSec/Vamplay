@@ -1,0 +1,9 @@
+namespace bs_ai
+
+pub fn version() -> str { bs_core.version() }
+
+test "bloodspark smart focus generates zoom keyframes" {
+    let plan = demo_smart_focus_for_clip(8000u64, 1920u64, 1080u64)
+    assert plan.times_ms.len() >= 3u64
+    assert plan.zoom_scale > 1.2
+}

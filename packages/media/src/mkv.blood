@@ -1,0 +1,278 @@
+namespace bs_media
+
+// Pure-Blood EBML / Matroska (`.mkv` / `.webm`) Demuxer (M2).
+// Parses OBS/Matroska Segment -> Info, Tracks (`V_MPEG4/ISO/AVC` + `A_AAC`), and Cluster SimpleBlocks
+// into our unified `Mp4File` / `Mp4Track` sample index so `angiogram` & `korotkoff` decode MKV seamlessly.
+
+priv fn read_ebml_id(data: [u8], pos: u64, limit: u64) -> Option<(u64, u64)> {
+    if pos >= limit || pos >= data.len() { return .None }
+    let first = data[pos]
+    if first == 0u8 { return .None }
+    let len: u64 = if (first & 0x80u8) != 0u8 { 1u64 }
+        else if (first & 0x40u8) != 0u8 { 2u64 }
+        else if (first & 0x20u8) != 0u8 { 3u64 }
+        else if (first & 0x10u8) != 0u8 { 4u64 }
+        else { return .None }
+    if pos + len > limit { return .None }
+    let id: u64 = 0
+    for i in 0u64..len {
+        id = (id << 8u64) | data[pos + i].to_u64()
+    }
+    .Some((id, pos + len))
+}
+
+priv fn read_ebml_vint(data: [u8], pos: u64, limit: u64) -> Option<(u64, u64)> {
+    if pos >= limit || pos >= data.len() { return .None }
+    let first = data[pos]
+    if first == 0u8 { return .None }
+    let len: u64 = 1
+    let mask: u8 = 0x80u8
+    while len <= 8u64 && (first & mask) == 0u8 {
+        mask = mask >> 1u8
+        len = len + 1u64
+    }
+    if len > 8u64 || pos + len > limit { return .None }
+    let val = (first & (mask - 1u8)).to_u64()
+    for i in 1u64..len {
+        val = (val << 8u64) | data[pos + i].to_u64()
+    }
+    .Some((val, pos + len))
+}
+
+priv fn read_ebml_uint(data: [u8], start: u64, end: u64) -> u64 {
+    let v: u64 = 0
+    for i in start..std.num.min(end, data.len()) {
+        v = (v << 8u64) | data[i].to_u64()
+    }
+    v
+}
+
+priv fn ebml_str_eq(data: [u8], start: u64, end: u64, needle: str) -> bool {
+    let nb = std.bytes.of_str(needle)
+    if end < start || (end - start) < nb.len() { return false }
+    for i in 0u64..nb.len() {
+        if data[start + i] != nb[i] { return false }
+    }
+    true
+}
+
+priv fn parse_mkv_track_entry(data: [u8], start: u64, end: u64) -> Mp4Track {
+    let tr = Mp4Track { timescale: 1000u64 }
+    let track_type: u64 = 0
+    let codec_is_h264 = false
+    let codec_is_aac = false
+    let priv_start: u64 = 0
+    let priv_end: u64 = 0
+
+    let p = start
+    while p < end {
+        let .Some((id, after_id)) = read_ebml_id(data, p, end) else { break }
+        let .Some((sz, payload)) = read_ebml_vint(data, after_id, end) else { break }
+        let elem_end = std.num.min(payload + sz, end)
+        if id == 0xd7u64 {
+            // TrackNumber
+            tr.track_id = read_ebml_uint(data, payload, elem_end)
+        } else if id == 0x83u64 {
+            // TrackType (1 = video, 2 = audio)
+            track_type = read_ebml_uint(data, payload, elem_end)
+        } else if id == 0x86u64 {
+            // CodecID
+            if ebml_str_eq(data, payload, elem_end, "V_MPEG4/ISO/AVC") { codec_is_h264 = true }
+            if ebml_str_eq(data, payload, elem_end, "A_AAC") { codec_is_aac = true }
+        } else if id == 0x63a2u64 {
+            // CodecPrivate (avcC for H.264, AudioSpecificConfig for AAC)
+            priv_start = payload
+            priv_end = elem_end
+        } else if id == 0xe0u64 {
+            // Video settings
+            let vp = payload
+            while vp < elem_end {
+                let .Some((vid, va)) = read_ebml_id(data, vp, elem_end) else { break }
+                let .Some((vsz, vpay)) = read_ebml_vint(data, va, elem_end) else { break }
+                let vend = std.num.min(vpay + vsz, elem_end)
+                if vid == 0xb0u64 { tr.width = read_ebml_uint(data, vpay, vend) }
+                else if vid == 0xbau64 { tr.height = read_ebml_uint(data, vpay, vend) }
+                vp = vend
+            }
+        } else if id == 0xe1u64 {
+            // Audio settings
+            let ap = payload
+            while ap < elem_end {
+                let .Some((aid, aa)) = read_ebml_id(data, ap, elem_end) else { break }
+                let .Some((asz, apay)) = read_ebml_vint(data, aa, elem_end) else { break }
+                let aend = std.num.min(apay + asz, elem_end)
+                if aid == 0x9fu64 { tr.channels = read_ebml_uint(data, apay, aend) }
+                ap = aend
+            }
+        }
+        p = elem_end
+    }
+
+    if track_type == 1u64 && codec_is_h264 {
+        tr.kind = .VideoH264
+        if priv_end > priv_start {
+            parse_avcc_public(data, priv_start, priv_end, mut tr)
+        }
+    } else if track_type == 2u64 && codec_is_aac {
+        tr.kind = .AudioAac
+        if priv_end > priv_start {
+            let cfg: Vec<u8> = Vec.with_capacity(priv_end - priv_start)
+            for k in priv_start..priv_end { cfg.push(data[k]) }
+            tr.aac_config = move cfg
+        }
+    }
+    tr
+}
+
+/// Parses `avcC` bytes into `Mp4Track.sps_pps` and `nal_len_size` (shared by MP4 & MKV).
+pub fn parse_avcc_public(data: [u8], start: u64, end: u64, mut tr: Mp4Track) {
+    if start + 7u64 > end { return }
+    tr.nal_len_size = (data[start + 4u64] & 0x03u8).to_u64() + 1u64
+    let num_sps = (data[start + 5u64] & 0x1fu8).to_u64()
+    let p = start + 6u64
+    for _ in 0u64..num_sps {
+        if p + 2u64 > end { return }
+        let n = (data[p].to_u64() << 8u64) | data[p + 1u64].to_u64()
+        p = p + 2u64
+        if p + n > end { return }
+        let sps: Vec<u8> = Vec.with_capacity(n)
+        for k in 0u64..n { sps.push(data[p + k]) }
+        tr.sps_pps.push(move sps)
+        p = p + n
+    }
+    if p >= end { return }
+    let num_pps = data[p].to_u64()
+    p = p + 1u64
+    for _ in 0u64..num_pps {
+        if p + 2u64 > end { return }
+        let n = (data[p].to_u64() << 8u64) | data[p + 1u64].to_u64()
+        p = p + 2u64
+        if p + n > end { return }
+        let pps: Vec<u8> = Vec.with_capacity(n)
+        for k in 0u64..n { pps.push(data[p + k]) }
+        tr.sps_pps.push(move pps)
+        p = p + n
+    }
+}
+
+/// Parses a Matroska/WebM (`.mkv`/`.webm`) byte buffer into a unified `Mp4File` index.
+pub fn parse_mkv(data: [u8]) -> Option<Mp4File> {
+    if data.len() < 12u64 { return .None }
+    // Verify EBML header magic 0x1A 0x45 0xDF 0xA3
+    if data[0u64] != 0x1au8 || data[1u64] != 0x45u8 || data[2u64] != 0xdfu8 || data[3u64] != 0xa3u8 {
+        return .None
+    }
+
+    let out = Mp4File {}
+    let ts_scale_ns: u64 = 1_000_000
+    let p: u64 = 0
+    while p < data.len() {
+        let .Some((id, after_id)) = read_ebml_id(data, p, data.len()) else { break }
+        let .Some((sz, payload)) = read_ebml_vint(data, after_id, data.len()) else { break }
+        let elem_end = if sz == 0x00ffffffffffffffu64 || payload + sz > data.len() { data.len() } else { payload + sz }
+        if id == 0x18538067u64 {
+            // Segment
+            let sp = payload
+            while sp < elem_end {
+                let .Some((sid, sa)) = read_ebml_id(data, sp, elem_end) else { break }
+                let .Some((ssz, spay)) = read_ebml_vint(data, sa, elem_end) else { break }
+                let send = if ssz == 0x00ffffffffffffffu64 || spay + ssz > elem_end { elem_end } else { spay + ssz }
+                if sid == 0x1549a966u64 {
+                    // Info
+                    let ip = spay
+                    while ip < send {
+                        let .Some((iid, ia)) = read_ebml_id(data, ip, send) else { break }
+                        let .Some((isz, ipay)) = read_ebml_vint(data, ia, send) else { break }
+                        let iend = std.num.min(ipay + isz, send)
+                        if iid == 0x2ad7b1u64 {
+                            ts_scale_ns = std.num.max(read_ebml_uint(data, ipay, iend), 1u64)
+                        }
+                        ip = iend
+                    }
+                } else if sid == 0x1654ae6bu64 {
+                    // Tracks
+                    let tp = spay
+                    while tp < send {
+                        let .Some((tid, ta)) = read_ebml_id(data, tp, send) else { break }
+                        let .Some((tsz, tpay)) = read_ebml_vint(data, ta, send) else { break }
+                        let tend = std.num.min(tpay + tsz, send)
+                        if tid == 0xaeu64 {
+                            let tr = parse_mkv_track_entry(data, tpay, tend)
+                            if tr.kind == .VideoH264 && out.video_track.is_none() {
+                                out.video_track = .Some(move tr)
+                            } else if tr.kind == .AudioAac && out.audio_track.is_none() {
+                                out.audio_track = .Some(move tr)
+                            }
+                        }
+                        tp = tend
+                    }
+                } else if sid == 0x1f43b675u64 {
+                    // Cluster
+                    let cluster_ts: u64 = 0
+                    let cp = spay
+                    while cp < send {
+                        let .Some((cid, ca)) = read_ebml_id(data, cp, send) else { break }
+                        let .Some((csz, cpay)) = read_ebml_vint(data, ca, send) else { break }
+                        let cend = std.num.min(cpay + csz, send)
+                        if cid == 0xe7u64 {
+                            cluster_ts = read_ebml_uint(data, cpay, cend)
+                        } else if cid == 0xa3u64 && cpay + 4u64 <= cend {
+                            // SimpleBlock: track_vint + int16 rel_ts + u8 flags + frame_data
+                            if read_ebml_vint(data, cpay, cend) is .Some((blk_tid, after_tid)) {
+                                if after_tid + 3u64 <= cend {
+                                    let rel_u = (data[after_tid].to_u64() << 8u64) | data[after_tid + 1u64].to_u64()
+                                    let rel_i = if rel_u >= 32768u64 { rel_u.to_i64() - 65536 } else { rel_u.to_i64() }
+                                    let flags = data[after_tid + 2u64]
+                                    let is_key = (flags & 0x80u8) != 0u8
+                                    let raw_ts_i = cluster_ts.to_i64() + rel_i
+                                    let ts_ms = if raw_ts_i > 0 { (raw_ts_i.to_u64() * ts_scale_ns) / 1_000_000u64 } else { 0u64 }
+                                    let payload_off = after_tid + 3u64
+                                    let smp = Mp4Sample {
+                                        offset: payload_off
+                                        size: cend - payload_off
+                                        dts_ticks: ts_ms
+                                        pts_ticks: ts_ms
+                                        duration_ticks: 33u64
+                                        is_keyframe: is_key
+                                    }
+                                    if ts_ms + 33u64 > out.duration_ms {
+                                        out.duration_ms = ts_ms + 33u64
+                                    }
+                                    let vt_opt = std.mem.replace(mut out.video_track, .None)
+                                    if vt_opt is .Some(vt) {
+                                        if vt.track_id == blk_tid {
+                                            vt.samples.push(smp)
+                                            out.video_track = .Some(move vt)
+                                        } else {
+                                            out.video_track = .Some(move vt)
+                                            let at_opt = std.mem.replace(mut out.audio_track, .None)
+                                            if at_opt is .Some(at) {
+                                                if at.track_id == blk_tid { at.samples.push(smp) }
+                                                out.audio_track = .Some(move at)
+                                            }
+                                        }
+                                    } else {
+                                        let at_opt = std.mem.replace(mut out.audio_track, .None)
+                                        if at_opt is .Some(at) {
+                                            if at.track_id == blk_tid { at.samples.push(smp) }
+                                            out.audio_track = .Some(move at)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        cp = cend
+                    }
+                }
+                sp = send
+            }
+            break
+        }
+        p = elem_end
+    }
+    if out.video_track.is_some() || out.audio_track.is_some() {
+        .Some(move out)
+    } else {
+        .None
+    }
+}

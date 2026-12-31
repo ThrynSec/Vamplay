@@ -1,0 +1,374 @@
+namespace bs_studio
+
+@derive(Copy, Eq)
+pub enum ToolTab {
+    Media
+    RevLayouts
+    Annotations
+    Transitions
+    Behaviors
+    Effects
+    Captions
+    SmartFocus
+}
+
+@derive(Copy, Eq)
+pub enum PreviewRes {
+    Full
+    Half
+    Quarter
+}
+
+@derive(Copy, Eq)
+pub enum DragPayload {
+    Transition(bs_core.TransitionKind)
+    Effect(bs_core.EffectKind, bs_core.LutPreset)
+    Behavior(bs_core.BehaviorKind)
+    Annotation(bs_core.AnnotationKind)
+    MediaAsset(u64)
+}
+
+pub fn payload_label(pl: DragPayload) -> str {
+    match pl {
+        .Transition(k) => match k {
+            .Fade => "Transition: Fade"
+            .Dissolve => "Transition: Dissolve"
+            .SlideLeft => "Transition: Slide Left"
+            .SlideRight => "Transition: Slide Right"
+            .WipeLeft => "Transition: Wipe"
+            .ZoomIn => "Transition: Zoom In"
+        }
+        .Effect(k, lut) => match k {
+            .ColorGrade => "LUT: ${bs_core.lut_preset_name(lut)}"
+            .ChromaKey => "FX: Chroma Key"
+            .DeviceFrame => "FX: Device Frame"
+            .Vignette => "FX: Vignette"
+            .CrtRetro => "FX: CRT Retro"
+            .DropShadow => "FX: Drop Shadow"
+            .Border => "FX: Border"
+            .RoundedCorners => "FX: Rounded Corners"
+        }
+        .Behavior(k) => match k {
+            .PopIn => "Behavior: Pop In"
+            .SlideUp => "Behavior: Slide Up"
+            .Pulse => "Behavior: Pulse"
+            .Drift => "Behavior: Drift"
+            .FadeReveal => "Behavior: Fade Reveal"
+        }
+        .Annotation(k) => match k {
+            .CalloutBox => "Drop: Callout Box"
+            .Arrow => "Drop: Arrow"
+            .TextOverlay => "Drop: Text Overlay"
+            .Ellipse => "Drop: Ellipse"
+            .BlurBox => "Drop: Gaussian Blur"
+            .PixelateBox => "Drop: Pixelate"
+            .HighlightSpot => "Drop: Spotlight"
+            .Rectangle => "Drop: Shape Box"
+        }
+        .MediaAsset(id) => "Drop Media #${id}"
+    }
+}
+
+@derive(Copy, Eq)
+pub enum DropTarget {
+    None
+    ClipEdgeIn { clip_id: u64 }
+    ClipEdgeOut { clip_id: u64 }
+    ClipBody { clip_id: u64 }
+    TrackAt { track_id: u64, time_ms: u64 }
+}
+
+@derive(Copy, Eq)
+pub enum DockMode {
+    Timeline
+    Keyframes
+    GraphEditor
+}
+
+@derive(Copy, Eq)
+pub enum GraphMode {
+    ValueGraph
+    SpeedGraph
+}
+
+@derive(Copy)
+pub enum ViewportDrag {
+    None
+    MoveLayer { clip_id: u64, orig_x: f64, orig_y: f64, anchor_x: f32, anchor_y: f32 }
+    ScaleLayer { clip_id: u64, orig_scale: f64, anchor_x: f32 }
+}
+
+@derive(Copy)
+pub enum TimelineDrag {
+    None
+    ScrubPlayhead
+    DragScrollbar { orig_scroll_x: f32, anchor_x: f32 }
+    DragZoom
+    MoveClip { clip_id: u64, orig_start_ms: u64, anchor_x: f32 }
+    TrimLeft { clip_id: u64, orig_start_ms: u64, orig_dur_ms: u64, anchor_x: f32 }
+    TrimRight { clip_id: u64, orig_dur_ms: u64, anchor_x: f32 }
+}
+
+pub fn preview_res_label(r: PreviewRes) -> str {
+    match r {
+        .Full => "Full (960x540)"
+        .Half => "Half (640x360)"
+        .Quarter => "Quarter (320x180)"
+    }
+}
+
+pub fn preview_dims(r: PreviewRes) -> (u64, u64) {
+    match r {
+        .Full => (960u64, 540u64)
+        .Half => (640u64, 360u64)
+        .Quarter => (320u64, 180u64)
+    }
+}
+
+pub fn tab_from_index(i: u64) -> ToolTab {
+    match i {
+        0u64 => .Media
+        1u64 => .RevLayouts
+        2u64 => .Annotations
+        3u64 => .Transitions
+        4u64 => .Behaviors
+        5u64 => .Effects
+        6u64 => .Captions
+        _ => .SmartFocus
+    }
+}
+
+pub fn tab_to_index(t: ToolTab) -> u64 {
+    match t {
+        .Media => 0u64
+        .RevLayouts => 1u64
+        .Annotations => 2u64
+        .Transitions => 3u64
+        .Behaviors => 4u64
+        .Effects => 5u64
+        .Captions => 6u64
+        .SmartFocus => 7u64
+    }
+}
+
+pub struct StudioState {
+    pub project: bs_core.Project
+    pub bus: bs_core.CommandBus
+    pub cache: bs_media.MediaCache
+    pub playhead_ms: u64 = 0
+    pub playing: bool = false
+    pub playback_rate: f64 = 1.0
+    pub last_tick_ns: u64 = 0
+    pub accum_ms: f64 = 0.0
+    pub viewport_img: ui.ImageId = ui.ImageId.none()
+    pub viewport_dirty: bool = true
+    pub last_render_us: u64 = 0
+    pub live_meter: [f32; 5] = [0.06f32, 0.08f32, 0.07f32, 0.06f32, 0.05f32]
+    pub active_tab: ToolTab = .Media
+    pub selected_clip_id: Option<u64> = .None
+    pub selected_track_id: Option<u64> = .Some(2u64)
+    pub preview_res: PreviewRes = .Half
+    pub timeline_zoom: f32 = 1.0
+    pub timeline_scroll_x: f32 = 0.0
+    pub timeline_scroll_y: f32 = 0.0
+    pub timeline_drag: TimelineDrag = .None
+    pub active_payload: Option<DragPayload> = .None
+    pub drag_win_x: f32 = 0.0
+    pub drag_win_y: f32 = 0.0
+    pub drop_target: DropTarget = .None
+    pub tl_canvas_rect: ui.Rect = ui.Rect { x: 149.0, y: 696.0, w: 1290.0, h: 172.0 }
+    pub snap_enabled: bool = true
+    pub snap_guide_ms: Option<u64> = .None
+    pub properties_open: bool = false
+    pub canvas_tool: u8 = 0u8
+    pub dock_mode: DockMode = .Timeline
+    pub graph_mode: GraphMode = .ValueGraph
+    pub graph_prop: bs_core.AnimProp = .PosX
+    pub graph_drag_kf: Option<u64> = .None
+    pub vp_drag: ViewportDrag = .None
+    pub rev_screen_idx: u64 = 0u64
+    pub rev_cam_idx: u64 = 1u64
+    pub viewport_zoom: f32 = 1.0
+    pub master_muted: bool = false
+    pub audio_cursor_ms: u64 = 0
+    pub audio_need_flush: bool = false
+    pub shortcuts_open: bool = false
+    pub studio_theme: vampire_ui.StudioTheme = .VampixRed
+    pub light_theme: bool = false
+    pub cmd_palette_open: bool = false
+    pub export_sheet_open: bool = false
+    pub import_path: str = "media/clip.mp4"
+    pub last_autosave_ns: u64 = 0
+    pub autosave_dirty: bool = false
+    pub status_text: str = "Space: Play/Pause  |  Del / X: Delete  |  S: Split  |  Scroll Preview: Zoom  |  Ctrl+Z: Undo  |  ?: Shortcuts"
+    pub export_log: str = ""
+}
+
+pub fn StudioState.new_blank() -> StudioState {
+    StudioState {
+        project: bs_core.blank_project()
+        bus: bs_core.CommandBus.new()
+        cache: bs_media.MediaCache.new()
+        playhead_ms: 0u64
+        active_tab: .Media
+        selected_clip_id: .None
+    }
+}
+
+pub fn StudioState.new() -> StudioState {
+    let cache = bs_media.MediaCache.new()
+    // Pre-populate demo stereo audio for asset #3 ("Voiceover Track") for demo/tests
+    cache.put_audio(3u64, bs_media.synthesize_demo_audio(14000u64, 48000u64))
+    StudioState {
+        project: bs_core.demo_project()
+        bus: bs_core.CommandBus.new()
+        cache: move cache
+        playhead_ms: 1500u64
+        active_tab: .Media
+        selected_clip_id: .Some(20u64)
+    }
+}
+
+pub fn StudioState.active_comp(s: StudioState) -> Option<bs_core.Composition> {
+    let .Some(ci) = s.project.active_comp_index() else { return .None }
+    .Some(s.project.compositions[ci].clone())
+}
+
+pub fn StudioState.selected_clip(s: StudioState) -> Option<bs_core.Clip> {
+    let .Some(cid) = s.selected_clip_id else { return .None }
+    let .Some(comp) = s.active_comp() else { return .None }
+    for tr in comp.tracks {
+        for c in tr.clips {
+            if c.id == cid {
+                return .Some(c.clone())
+            }
+        }
+    }
+    .None
+}
+
+pub fn StudioState.advance_playback_ns(mut s: StudioState, dt_ns: u64) {
+    if !s.playing || dt_ns == 0u64 { return }
+    let comp_dur: u64 = match s.active_comp() {
+        .Some(c) => std.num.max(c.duration_ms, 1000u64)
+        .None => 15000u64
+    }
+    // Cap delta to 100ms to prevent huge jumps after window drag/sleep
+    let clamped_ms = std.num.min(dt_ns.to_f64() / 1_000_000.0, 100.0)
+    s.accum_ms = s.accum_ms + clamped_ms * s.playback_rate
+    if s.accum_ms >= 1.0 {
+        let step = s.accum_ms.to_u64()
+        s.accum_ms = s.accum_ms - step.to_f64()
+        let next = s.playhead_ms + step
+        s.playhead_ms = if next >= comp_dur { 0u64 } else { next }
+        s.viewport_dirty = true
+    } else if s.accum_ms <= -1.0 {
+        let step = (-s.accum_ms).to_u64()
+        s.accum_ms = s.accum_ms + step.to_f64()
+        s.playhead_ms = if s.playhead_ms >= step { s.playhead_ms - step } else { comp_dur - 1u64 }
+        s.viewport_dirty = true
+    }
+}
+
+@derive(Eq)
+pub enum Msg {
+    SelectTab(u64)
+    ToggleTheme
+    ToggleProperties
+    SetCanvasTool(u8)
+    ToggleCmdPalette
+    RunPaletteItem(u64)
+    ToggleExportSheet
+    CloseExportSheet
+    TogglePlay
+    ShuttleSlow
+    ShuttleFast
+    ShuttleReverse
+    StepFrameBack
+    StepFrameForward
+    StepBack
+    StepForward
+    SeekTo(u64)
+    CyclePreviewRes
+    ZoomTimelineIn
+    ZoomTimelineOut
+    ToggleSnap
+    TimelineRulerDown(f32)
+    TimelineTrackDown(f32, f32, ui.Rect)
+    TimelineScrollbarDown(f32)
+    TimelineZoomSlider(f32)
+    TimelinePointerMove(f32, f32, ui.Rect)
+    TimelinePointerUp
+    TimelineWheel(f32, f32, bool, bool)
+    StartPayloadDrag(DragPayload, f32, f32)
+    MovePayloadDrag(f32, f32)
+    EndPayloadDrag(f32, f32)
+    ViewportDown(f32, f32, f32, f32, bool)
+    ViewportMove(f32, f32, f32, f32)
+    ViewportUp
+    ViewportZoomDelta(f32)
+    ViewportZoomReset
+    ToggleShortcuts
+    ToggleMasterMute
+    SetDockMode(DockMode)
+    SelectComp(u64)
+    AddNullObject
+    CycleClipParent
+    AddPropKeyframe(bs_core.AnimProp)
+    CycleKeyframeEasing(bs_core.AnimProp, u64)
+    SetGraphProp(bs_core.AnimProp)
+    ToggleGraphMode
+    GraphCanvasDown(f32, f32, f32, f32)
+    GraphCanvasMove(f32, f32, f32, f32)
+    GraphCanvasUp
+    CycleRevScreenAsset
+    CycleRevCamAsset
+    BundleCustomRevClip
+    ImportSrtFromDisk
+    ToggleTrackSolo(u64)
+    ToggleTrackVisible(u64)
+    Undo
+    Redo
+    SaveBshot
+    LoadBshot
+    RecoverAutosave
+    RelinkAsset(u64)
+    DeleteMediaAsset(u64)
+    SelectClip(u64)
+    SplitSelected
+    DeleteSelected
+    RippleDeleteSelected
+    NudgeClipLeft
+    NudgeClipRight
+    TrimShorter
+    TrimLonger
+    AddTrackVideo
+    AddTrackAnnotation
+    ToggleTrackMute(u64)
+    ToggleTrackLock(u64)
+    PreComposeSelected
+    NudgePosX(i64)
+    NudgePosY(i64)
+    ScaleDelta(i64)
+    OpacityDelta(i64)
+    CycleBlendMode
+    AddKeyframeAtPlayhead
+    ToggleSafeGuides
+    ToggleVerticalGuide
+    ImportDemoRevBundle
+    SetImportPath(str)
+    ImportFileFromDisk
+    AddAssetToTimeline(u64)
+    SetRevLayout(bs_core.RevLayout)
+    SetRevBg(bs_core.RevBgPreset)
+    CycleRevRadius
+    AddAnnotation(bs_core.AnnotationKind)
+    ApplyTransitionIn(bs_core.TransitionKind)
+    ApplyBehavior(bs_core.BehaviorKind)
+    AddEffect(bs_core.EffectKind, bs_core.LutPreset)
+    ToggleEffect(u64)
+    AddCaptionAtPlayhead
+    DeleteCaption(u64)
+    RunSmartFocus
+    RunExport(bs_render.ExportFormat)
+}

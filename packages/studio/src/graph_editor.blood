@@ -1,0 +1,209 @@
+namespace bs_studio
+
+// M15 (Keyframe Lanes) + M16 (Interactive Graph Editor: Value & Speed Curves)
+// Docked seamlessly inside the bottom workspace alongside the Multitrack Timeline.
+
+priv fn prop_name(prop: bs_core.AnimProp) -> str {
+    match prop {
+        .PosX => "Pos X"
+        .PosY => "Pos Y"
+        .ScaleX => "Scale X"
+        .ScaleY => "Scale Y"
+        .Rotation => "Rotation"
+        .Opacity => "Opacity"
+    }
+}
+
+priv fn easing_short(e: bs_core.Easing) -> str {
+    match e {
+        .Linear => "Lin"
+        .EaseIn => "In"
+        .EaseOut => "Out"
+        .EaseInOut => "InOut"
+        .Hold => "Hold"
+    }
+}
+
+/// M15: Expandable per-property Keyframe Lanes view for the selected clip.
+pub fn draw_keyframe_lanes(s: StudioState, mut v: ui.View<Msg>, p: serumui.Palette, t: StudioTheme) {
+    let bg_st = v.style(ui.Style { bg: .Some(t.track_even), pad: ui.Insets.all(8.0) })
+    let row_st = v.style(ui.Style {
+        bg: .Some(t.bar_bg)
+        border: .Some(t.hairline)
+        border_w: 1.0
+        radius: 4.0
+        pad: ui.Insets.xy(8.0, 3.0)
+    })
+    let lbl_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MONO), color: .Some(t.text_muted) })
+    let kf_pill_st = v.style(ui.Style { bg: .Some(t.accent), radius: 3.0, pad: ui.Insets.xy(5.0, 1.0) })
+    let kf_txt_st = v.style(ui.Style { font: ui.Font.sized(9.5, ui.FACE_SEMIBOLD), color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)) })
+    let sm_ghost = serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }
+
+    v.col("kf_lanes_body", ui.Box { w: .Fill, h: .Fill, gap: 4.0, style: bg_st }) { mut v =>
+        match s.selected_clip() {
+            .Some(clip) => {
+                let props: [bs_core.AnimProp; 6] = [.PosX, .PosY, .ScaleX, .ScaleY, .Rotation, .Opacity]
+                for pi in 0u64..6u64 {
+                    let prop = props[pi]
+                    let local_ms = if s.playhead_ms >= clip.start_ms { s.playhead_ms - clip.start_ms } else { 0u64 }
+                    let cur_v = bs_core.eval_clip_prop(clip, prop, local_ms)
+                    v.row("kfl_${pi}", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, align: .Center, gap: 8.0, style: row_st }) { mut v =>
+                        v.row("kfl_lbl_${pi}", ui.Box { w: .Fixed { pt: 130.0 }, align: .Center, gap: 6.0 }) { mut v =>
+                            v.text("kfl_n_${pi}", prop_name(prop), lbl_st)
+                            v.space()
+                            v.text("kfl_v_${pi}", "${cur_v}", muted_st)
+                        }
+                        serumui.components.button(mut v, "kfl_add_${pi}", "+ KF", sm_ghost, p, .AddPropKeyframe(prop))
+
+                        // Keyframe diamond chips along this property's lane
+                        let found_any = false
+                        for kt in clip.keyframes {
+                            if kt.prop == prop {
+                                found_any = true
+                                for ki in 0u64..std.num.min(kt.keys.len(), 8u64) {
+                                    let kf = kt.keys[ki]
+                                    v.row("kfc_${pi}_${ki}", ui.Box { w: .Hug, h: .Hug, style: kf_pill_st }) { mut v =>
+                                        v.on_click(.CycleKeyframeEasing(prop, ki))
+                                        v.text("kfct_${pi}_${ki}", "${kf.time_ms}ms · ${easing_short(kf.easing)}", kf_txt_st)
+                                    }
+                                }
+                            }
+                        }
+                        if !found_any {
+                            v.text("kfl_none_${pi}", "No keyframes — click + KF at playhead", muted_st)
+                        }
+                        v.space()
+                    }
+                }
+            }
+            .None => {
+                v.text("kfl_empty", "Select a clip on the Timeline to edit its Keyframe Lanes.", muted_st)
+            }
+        }
+    }
+}
+
+/// M16: Interactive Graph Editor (Value Graph & Speed Graph with live draggable keyframe nodes).
+pub fn draw_graph_editor(s: StudioState, mut v: ui.View<Msg>, p: serumui.Palette, t: StudioTheme) {
+    let bg_st = v.style(ui.Style { bg: .Some(t.track_even), pad: ui.Insets.all(8.0) })
+    let plot_st = v.style(ui.Style {
+        bg: .Some(t.canvas_bg)
+        border: .Some(t.hairline)
+        border_w: 1.0
+        radius: 5.0
+    })
+    let lbl_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MONO), color: .Some(t.text_muted) })
+    let sm_sec = serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }
+    let sm_ghost = serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }
+    let sm_pri = serumui.components.ButtonSpec { kind: .Primary, size: .Sm }
+
+    v.col("graph_ed_body", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: bg_st }) { mut v =>
+        // Graph Editor Header: Property selector + Value/Speed toggle + Add KF
+        v.row("ge_bar", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, align: .Center, gap: 5.0 }) { mut v =>
+            v.text("ge_lbl", "Curve:", lbl_st)
+            let props: [bs_core.AnimProp; 5] = [.PosX, .PosY, .ScaleX, .Rotation, .Opacity]
+            for pi in 0u64..5u64 {
+                let pr = props[pi]
+                let is_act = s.graph_prop == pr
+                serumui.components.button(mut v, "gep_${pi}", prop_name(pr), if is_act { sm_pri } else { sm_ghost }, p, .SetGraphProp(pr))
+            }
+            v.space()
+            serumui.components.button(
+                mut v, "ge_mode",
+                if s.graph_mode == .ValueGraph { "Value Graph" } else { "Speed Graph" },
+                sm_sec, p, .ToggleGraphMode
+            )
+            serumui.components.button(mut v, "ge_add_kf", "+ Keyframe", sm_sec, p, .AddPropKeyframe(s.graph_prop))
+        }
+
+        // Interactive v.canvas Curve Plot (48 segments + grid + keyframe handles, well under 256 strokes!)
+        let plot_w: f32 = 1120.0
+        let plot_h: f32 = 160.0
+        v.stack("ge_plot_wrap", ui.Box { w: .Fill, h: .Fill, style: plot_st }) { mut v =>
+            v.canvas("ge_canvas", ui.Size { w: plot_w, h: plot_h }, |mut c, _tm| {
+                let grid_st = ui.canvas.StrokeStyle { width: 1.0, ink: t.text_dim.with_alpha(0.22) }
+                let curve_st = ui.canvas.StrokeStyle { width: 2.2, ink: t.accent }
+                let ph_st = ui.canvas.StrokeStyle { width: 1.5, ink: ui.Color.from_rgb(0xe8eef4u32, 0.7) }
+                let white_st = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0xffffffu32, 0.95) }
+
+                // 4 horizontal gridlines + 8 vertical time gridlines
+                for g in 1u64..4u64 {
+                    let gy = (g.to_f32() / 4.0) * plot_h
+                    c.line(ui.canvas.Pt { x: 0.0, y: gy }, ui.canvas.Pt { x: plot_w, y: gy }, grid_st)
+                }
+                for gx_i in 1u64..8u64 {
+                    let gx = (gx_i.to_f32() / 8.0) * plot_w
+                    c.line(ui.canvas.Pt { x: gx, y: 0.0 }, ui.canvas.Pt { x: gx, y: plot_h }, grid_st)
+                }
+
+                if s.selected_clip() is .Some(clip) {
+                    let dur = std.num.max(clip.duration_ms, 1000u64)
+                    // Determine value range for normalization
+                    let lo: f64 = -300.0
+                    let hi: f64 = 300.0
+                    match s.graph_prop {
+                        .ScaleX | .ScaleY => { lo = 0.2; hi = 2.5 }
+                        .Opacity => { lo = 0.0; hi = 1.0 }
+                        .Rotation => { lo = -180.0; hi = 180.0 }
+                        _ => {}
+                    }
+                    let span = std.num.max(hi - lo, 0.001)
+
+                    // Sample 48 smooth segments of Value Graph or Speed Graph (|dV/dt|)
+                    let segs: u64 = 48
+                    for si in 0u64..segs {
+                        let t0 = (si * dur) / segs
+                        let t1 = ((si + 1u64) * dur) / segs
+                        let v0 = bs_core.eval_clip_prop(clip, s.graph_prop, t0)
+                        let v1 = bs_core.eval_clip_prop(clip, s.graph_prop, t1)
+                        let y0: f32 = 0.0
+                        let y1: f32 = 0.0
+                        if s.graph_mode == .ValueGraph {
+                            let n0 = std.num.clamp((v0 - lo) / span, 0.0, 1.0).to_f32()
+                            let n1 = std.num.clamp((v1 - lo) / span, 0.0, 1.0).to_f32()
+                            y0 = (1.0 - n0) * (plot_h - 20.0) + 10.0
+                            y1 = (1.0 - n1) * (plot_h - 20.0) + 10.0
+                        } else {
+                            let dt_s = std.num.max((t1 - t0).to_f64() / 1000.0, 0.001)
+                            let spd = std.f64.abs(v1 - v0) / dt_s
+                            let n = std.num.clamp(spd / span, 0.0, 1.0).to_f32()
+                            y0 = (1.0 - n) * (plot_h - 20.0) + 10.0
+                            y1 = y0
+                        }
+                        let x0 = (si.to_f32() / segs.to_f32()) * plot_w
+                        let x1 = ((si + 1u64).to_f32() / segs.to_f32()) * plot_w
+                        c.line(ui.canvas.Pt { x: x0, y: y0 }, ui.canvas.Pt { x: x1, y: y1 }, curve_st)
+                    }
+
+                    // Draw keyframe node circles on Value Graph
+                    for kt in clip.keyframes {
+                        if kt.prop == s.graph_prop {
+                            for kf in kt.keys {
+                                let kx = std.num.clamp(kf.time_ms.to_f32() / dur.to_f32(), 0.0, 1.0) * plot_w
+                                let kn = std.num.clamp((kf.value - lo) / span, 0.0, 1.0).to_f32()
+                                let ky = (1.0 - kn) * (plot_h - 20.0) + 10.0
+                                c.arc(ui.canvas.Pt { x: kx, y: ky }, 5.0, 0.0, 6.283, white_st)
+                            }
+                        }
+                    }
+
+                    // Playhead line inside Graph Editor
+                    let local_ms = if s.playhead_ms >= clip.start_ms { s.playhead_ms - clip.start_ms } else { 0u64 }
+                    let px = std.num.clamp(local_ms.to_f32() / dur.to_f32(), 0.0, 1.0) * plot_w
+                    c.line(ui.canvas.Pt { x: px, y: 0.0 }, ui.canvas.Pt { x: px, y: plot_h }, ph_st)
+                }
+            })
+            v.decorative()
+        }
+        v.on_input { move ev =>
+            match ev.kind {
+                .Down { button, .. } if button == .Left => .Send(.GraphCanvasDown(ev.x, ev.y, ev.rect.w, ev.rect.h))
+                .Move => .Send(.GraphCanvasMove(ev.x, ev.y, ev.rect.w, ev.rect.h))
+                .Up { .. } | .Cancel => .Send(.GraphCanvasUp)
+                _ => .Pass
+            }
+        }
+    }
+}

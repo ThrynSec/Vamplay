@@ -1,0 +1,674 @@
+namespace bs_core
+
+/// Serializable Typed Command routed through the Command Bus (serves both GUI & future MCP).
+@derive(std.Json)
+pub enum Command {
+    ImportMedia { asset: MediaAsset }
+    RemoveAsset { asset_id: u64 }
+    RelinkMedia { asset_id: u64, new_path: str }
+    AddTrack { name: str, kind: TrackKind }
+    ToggleTrackMute { track_id: u64 }
+    ToggleTrackSolo { track_id: u64 }
+    ToggleTrackLock { track_id: u64 }
+    ToggleTrackVisible { track_id: u64 }
+    AddClip { track_id: u64, clip: Clip }
+    DeleteClip { clip_id: u64 }
+    RippleDeleteClip { clip_id: u64 }
+    MoveClip { clip_id: u64, new_start_ms: u64 }
+    MoveClipToTrack { clip_id: u64, target_track_id: u64, new_start_ms: u64 }
+    TrimClip { clip_id: u64, new_duration_ms: u64 }
+    TrimClipLeft { clip_id: u64, new_start_ms: u64 }
+    SplitClip { clip_id: u64, split_at_ms: u64 }
+    SetClipTransform { clip_id: u64, transform: Transform2D }
+    SetClipBlendMode { clip_id: u64, blend_mode: BlendMode }
+    SetClipParent { clip_id: u64, parent_clip_id: Option<u64> }
+    SetRevLayout { clip_id: u64, layout: RevLayout }
+    SetRevBg { clip_id: u64, bg: RevBgPreset }
+    SetRevStyle { clip_id: u64, corner_radius: f64, padding_px: f64, shadow_strength: f64 }
+    AddKeyframe { clip_id: u64, prop: AnimProp, keyframe: Keyframe }
+    SetTransitionIn { clip_id: u64, spec: Option<TransitionSpec> }
+    SetTransitionOut { clip_id: u64, spec: Option<TransitionSpec> }
+    SetBehavior { clip_id: u64, spec: Option<BehaviorSpec> }
+    AddEffect { clip_id: u64, effect: EffectSpec }
+    ToggleEffect { clip_id: u64, effect_id: u64 }
+    AddCaption { cue: CaptionCue }
+    DeleteCaption { caption_id: u64 }
+    ImportSrt { srt_text: str }
+    CreatePreComp { name: str, clip_ids: Vec<u64> }
+    ToggleGuides { show_safe: bool, show_vertical_9x16: bool }
+    ApplySmartFocus { clip_id: u64, focus_times_ms: Vec<u64>, focus_x: Vec<f64>, focus_y: Vec<f64>, zoom_scale: f64 }
+}
+
+pub fn command_label(cmd: Command) -> str {
+    match cmd {
+        .ImportMedia { .. } => "Import Media"
+        .RemoveAsset { .. } => "Delete Media"
+        .RelinkMedia { .. } => "Relink Media"
+        .AddTrack { .. } => "Add Track"
+        .ToggleTrackMute { .. } => "Toggle Mute"
+        .ToggleTrackSolo { .. } => "Toggle Solo"
+        .ToggleTrackLock { .. } => "Toggle Lock"
+        .ToggleTrackVisible { .. } => "Toggle Visibility"
+        .AddClip { .. } => "Add Clip"
+        .DeleteClip { .. } => "Delete Clip"
+        .RippleDeleteClip { .. } => "Ripple Delete"
+        .MoveClip { .. } => "Move Clip"
+        .MoveClipToTrack { .. } => "Move Clip"
+        .TrimClip { .. } => "Trim Clip"
+        .TrimClipLeft { .. } => "Trim Clip"
+        .SplitClip { .. } => "Split Clip"
+        .SetClipTransform { .. } => "Transform Clip"
+        .SetClipBlendMode { .. } => "Change Blend Mode"
+        .SetClipParent { .. } => "Set Parent Layer"
+        .SetRevLayout { .. } => "Switch Rev Layout"
+        .SetRevBg { .. } => "Change Rev Background"
+        .SetRevStyle { .. } => "Style Rev Package"
+        .AddKeyframe { .. } => "Add Keyframe"
+        .SetTransitionIn { .. } => "Set Transition In"
+        .SetTransitionOut { .. } => "Set Transition Out"
+        .SetBehavior { .. } => "Set Behavior"
+        .AddEffect { .. } => "Add Effect"
+        .ToggleEffect { .. } => "Toggle Effect"
+        .AddCaption { .. } => "Add Caption"
+        .DeleteCaption { .. } => "Delete Caption"
+        .ImportSrt { .. } => "Import SRT Captions"
+        .CreatePreComp { .. } => "Pre-Compose"
+        .ToggleGuides { .. } => "Toggle Guides"
+        .ApplySmartFocus { .. } => "Apply SmartFocus"
+    }
+}
+
+/// Applies a typed Command directly to `project`.
+pub fn apply_command(mut project: Project, move cmd: Command) -> bool {
+    match move cmd {
+        .ImportMedia { asset } => {
+            let a = asset
+            if a.id == 0u64 {
+                a.id = project.alloc_id()
+            }
+            project.media_bin.push(move a)
+            true
+        }
+        .RemoveAsset { asset_id } => {
+            let before = project.media_bin.len()
+            project.media_bin.retain { a => a.id != asset_id }
+            if project.media_bin.len() == before { return false }
+            for comp in mut project.compositions {
+                for tr in mut comp.tracks {
+                    tr.clips.retain { c =>
+                        match c.kind {
+                            .Media { asset_id: cid } => cid != asset_id
+                            _ => true
+                        }
+                    }
+                }
+            }
+            true
+        }
+        .RelinkMedia { asset_id, new_path } => {
+            for a in mut project.media_bin {
+                if a.id == asset_id {
+                    a.path = new_path
+                    return true
+                }
+            }
+            false
+        }
+        .AddTrack { name, kind } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            let id = project.alloc_id()
+            project.compositions[ci].tracks.push(Track { id: id, name: move name, kind: kind })
+            true
+        }
+        .ToggleTrackMute { track_id } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                if tr.id == track_id {
+                    tr.muted = !tr.muted
+                    return true
+                }
+            }
+            false
+        }
+        .ToggleTrackSolo { track_id } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                if tr.id == track_id {
+                    tr.solo = !tr.solo
+                    return true
+                }
+            }
+            false
+        }
+        .ToggleTrackLock { track_id } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                if tr.id == track_id {
+                    tr.locked = !tr.locked
+                    return true
+                }
+            }
+            false
+        }
+        .ToggleTrackVisible { track_id } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                if tr.id == track_id {
+                    tr.visible = !tr.visible
+                    return true
+                }
+            }
+            false
+        }
+        .AddClip { track_id, clip } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            let c = clip
+            if c.id == 0u64 {
+                c.id = project.alloc_id()
+            }
+            let end_t = c.start_ms + c.duration_ms
+            for tr in mut project.compositions[ci].tracks {
+                if tr.id == track_id && !tr.locked {
+                    tr.clips.push(move c)
+                    if end_t > project.compositions[ci].duration_ms {
+                        project.compositions[ci].duration_ms = end_t + 1000u64
+                    }
+                    return true
+                }
+            }
+            false
+        }
+        .DeleteClip { clip_id } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                if tr.locked { continue }
+                let before = tr.clips.len()
+                tr.clips.retain { c => c.id != clip_id }
+                if tr.clips.len() != before { return true }
+            }
+            false
+        }
+        .RippleDeleteClip { clip_id } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                if tr.locked { continue }
+                let found_start: Option<u64> = .None
+                let found_dur: u64 = 0
+                for i in 0u64..tr.clips.len() {
+                    if tr.clips[i].id == clip_id {
+                        found_start = .Some(tr.clips[i].start_ms)
+                        found_dur = tr.clips[i].duration_ms
+                    }
+                }
+                if found_start is .Some(st) {
+                    tr.clips.retain { c => c.id != clip_id }
+                    for c in mut tr.clips {
+                        if c.start_ms > st {
+                            c.start_ms = if c.start_ms >= found_dur { c.start_ms - found_dur } else { 0u64 }
+                        }
+                    }
+                    return true
+                }
+            }
+            false
+        }
+        .MoveClip { clip_id, new_start_ms } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                if tr.locked { continue }
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        c.start_ms = new_start_ms
+                        let end_t = c.start_ms + c.duration_ms
+                        if end_t > project.compositions[ci].duration_ms {
+                            project.compositions[ci].duration_ms = end_t + 1000u64
+                        }
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .MoveClipToTrack { clip_id, target_track_id, new_start_ms } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            // Check if target track exists and is unlocked
+            let target_ok = false
+            for tr in project.compositions[ci].tracks {
+                if tr.id == target_track_id && !tr.locked { target_ok = true }
+            }
+            if !target_ok { return false }
+            let extracted: Option<Clip> = .None
+            for tr in mut project.compositions[ci].tracks {
+                if tr.locked { continue }
+                let keep: Vec<Clip> = []
+                for c in move std.mem.take(mut tr.clips) {
+                    if c.id == clip_id {
+                        let moved = c
+                        moved.start_ms = new_start_ms
+                        extracted = .Some(move moved)
+                    } else {
+                        keep.push(move c)
+                    }
+                }
+                tr.clips = move keep
+            }
+            if extracted is .Some(mc) {
+                let end_t = mc.start_ms + mc.duration_ms
+                for tr in mut project.compositions[ci].tracks {
+                    if tr.id == target_track_id {
+                        tr.clips.push(move mc)
+                        if end_t > project.compositions[ci].duration_ms {
+                            project.compositions[ci].duration_ms = end_t + 1000u64
+                        }
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .TrimClip { clip_id, new_duration_ms } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            let dur = std.num.max(new_duration_ms, 100u64)
+            for tr in mut project.compositions[ci].tracks {
+                if tr.locked { continue }
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        c.duration_ms = dur
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .TrimClipLeft { clip_id, new_start_ms } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                if tr.locked { continue }
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        let end_ms = c.start_ms + c.duration_ms
+                        let clamped = if new_start_ms + 100u64 < end_ms { new_start_ms } else if end_ms > 100u64 { end_ms - 100u64 } else { 0u64 }
+                        if clamped >= c.start_ms {
+                            let delta = clamped - c.start_ms
+                            c.source_in_ms = c.source_in_ms + delta
+                        } else {
+                            let delta = c.start_ms - clamped
+                            c.source_in_ms = if c.source_in_ms >= delta { c.source_in_ms - delta } else { 0u64 }
+                        }
+                        c.start_ms = clamped
+                        c.duration_ms = end_ms - clamped
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .SplitClip { clip_id, split_at_ms } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            let new_id = project.alloc_id()
+            for tr in mut project.compositions[ci].tracks {
+                if tr.locked { continue }
+                let right_opt: Option<Clip> = .None
+                for c in mut tr.clips {
+                    if c.id == clip_id && split_at_ms > c.start_ms && split_at_ms < c.start_ms + c.duration_ms {
+                        let left_dur = split_at_ms - c.start_ms
+                        let right_dur = c.duration_ms - left_dur
+                        let right = c.clone()
+                        right.id = new_id
+                        right.name = "${c.name} (B)"
+                        right.start_ms = split_at_ms
+                        right.duration_ms = right_dur
+                        right.source_in_ms = c.source_in_ms + left_dur
+                        c.duration_ms = left_dur
+                        right_opt = .Some(move right)
+                    }
+                }
+                if right_opt is .Some(r) {
+                    tr.clips.push(move r)
+                    return true
+                }
+            }
+            false
+        }
+        .SetClipTransform { clip_id, transform } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        c.transform = transform
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .SetClipBlendMode { clip_id, blend_mode } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        c.blend_mode = blend_mode
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .SetClipParent { clip_id, parent_clip_id } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        c.parent_clip_id = parent_clip_id
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .SetRevLayout { clip_id, layout } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        if c.kind is .RevPackage(rev) {
+                            let updated = rev
+                            updated.layout = layout
+                            c.kind = .RevPackage(updated)
+                            return true
+                        }
+                    }
+                }
+            }
+            false
+        }
+        .SetRevBg { clip_id, bg } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        if c.kind is .RevPackage(rev) {
+                            let updated = rev
+                            updated.bg_preset = bg
+                            c.kind = .RevPackage(updated)
+                            return true
+                        }
+                    }
+                }
+            }
+            false
+        }
+        .SetRevStyle { clip_id, corner_radius, padding_px, shadow_strength } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        if c.kind is .RevPackage(rev) {
+                            let updated = rev
+                            updated.corner_radius = corner_radius
+                            updated.padding_px = padding_px
+                            updated.shadow_strength = shadow_strength
+                            c.kind = .RevPackage(updated)
+                            return true
+                        }
+                    }
+                }
+            }
+            false
+        }
+        .AddKeyframe { clip_id, prop, keyframe } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        upsert_keyframe(mut c, prop, keyframe)
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .SetTransitionIn { clip_id, spec } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        c.transition_in = spec
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .SetTransitionOut { clip_id, spec } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        c.transition_out = spec
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .SetBehavior { clip_id, spec } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        c.behavior = spec
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .AddEffect { clip_id, effect } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            let eff = effect
+            if eff.id == 0u64 {
+                eff.id = project.alloc_id()
+            }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        c.effects.push(eff)
+                        return true
+                    }
+                }
+            }
+            false
+        }
+        .ToggleEffect { clip_id, effect_id } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        for e in mut c.effects {
+                            if e.id == effect_id {
+                                e.enabled = !e.enabled
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+            false
+        }
+        .AddCaption { cue } => {
+            let c = cue
+            if c.id == 0u64 {
+                c.id = project.alloc_id()
+            }
+            project.captions.push(move c)
+            project.captions.sort_by { (a: CaptionCue, b: CaptionCue) -> std.Ordering => a.start_ms.cmp(b.start_ms) }
+            true
+        }
+        .DeleteCaption { caption_id } => {
+            let before = project.captions.len()
+            project.captions.retain { c => c.id != caption_id }
+            project.captions.len() != before
+        }
+        .ImportSrt { srt_text } => {
+            let next = project.next_id
+            let parsed = parse_srt_or_vtt(srt_text, mut next)
+            project.next_id = next
+            if parsed.is_empty() { return false }
+            for c in move parsed {
+                project.captions.push(move c)
+            }
+            project.captions.sort_by { (a: CaptionCue, b: CaptionCue) -> std.Ordering => a.start_ms.cmp(b.start_ms) }
+            true
+        }
+        .CreatePreComp { name, clip_ids } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            let new_comp_id = project.alloc_id()
+            let new_clip_id = project.alloc_id()
+            let sub_track_id = project.alloc_id()
+            let moved: Vec<Clip> = []
+            let min_start: u64 = 999999999
+            let max_end: u64 = 0
+            for tr in mut project.compositions[ci].tracks {
+                let keep: Vec<Clip> = []
+                for c in move std.mem.take(mut tr.clips) {
+                    if clip_ids.contains(c.id) {
+                        if c.start_ms < min_start { min_start = c.start_ms }
+                        let e = c.start_ms + c.duration_ms
+                        if e > max_end { max_end = e }
+                        moved.push(move c)
+                    } else {
+                        keep.push(move c)
+                    }
+                }
+                tr.clips = move keep
+            }
+            if moved.is_empty() { return false }
+            let dur = if max_end > min_start { max_end - min_start } else { 3000u64 }
+            for c in mut moved {
+                c.start_ms = c.start_ms - min_start
+            }
+            let sub_comp = Composition {
+                id: new_comp_id
+                name: name.clone()
+                width: project.compositions[ci].width
+                height: project.compositions[ci].height
+                fps: project.compositions[ci].fps
+                duration_ms: dur
+                tracks: [Track { id: sub_track_id, name: "PreComp Layer", kind: .Video, clips: move moved }]
+            }
+            project.compositions.push(move sub_comp)
+            if project.compositions[ci].tracks.len() > 0u64 {
+                project.compositions[ci].tracks[0u64].clips.push(Clip {
+                    id: new_clip_id
+                    name: move name
+                    kind: .PreComp { comp_id: new_comp_id }
+                    start_ms: min_start
+                    duration_ms: dur
+                    label_color: 0xa855f7u32
+                })
+            }
+            true
+        }
+        .ToggleGuides { show_safe, show_vertical_9x16 } => {
+            project.guides.show_safe_guides = show_safe
+            project.guides.show_vertical_9x16 = show_vertical_9x16
+            true
+        }
+        .ApplySmartFocus { clip_id, focus_times_ms, focus_x, focus_y, zoom_scale } => {
+            let .Some(ci) = project.active_comp_index() else { return false }
+            let count = std.num.min(focus_times_ms.len(), std.num.min(focus_x.len(), focus_y.len()))
+            if count == 0u64 { return false }
+            for tr in mut project.compositions[ci].tracks {
+                for c in mut tr.clips {
+                    if c.id == clip_id {
+                        for i in 0u64..count {
+                            let t = focus_times_ms[i]
+                            upsert_keyframe(mut c, .PosX, Keyframe { time_ms: t, value: focus_x[i], easing: .EaseInOut })
+                            upsert_keyframe(mut c, .PosY, Keyframe { time_ms: t, value: focus_y[i], easing: .EaseInOut })
+                            upsert_keyframe(mut c, .ScaleX, Keyframe { time_ms: t, value: zoom_scale, easing: .EaseInOut })
+                            upsert_keyframe(mut c, .ScaleY, Keyframe { time_ms: t, value: zoom_scale, easing: .EaseInOut })
+                        }
+                        return true
+                    }
+                }
+            }
+            false
+        }
+    }
+}
+
+pub struct HistoryEntry {
+    pub label: str
+    pub snapshot: Project
+}
+
+/// Deterministic Undo/Redo Command Bus with drag-coalescing support.
+pub struct CommandBus {
+    pub undo_stack: Vec<HistoryEntry> = []
+    pub redo_stack: Vec<HistoryEntry> = []
+    pub drag_base: Option<HistoryEntry> = .None
+    pub max_depth: u64 = 64
+}
+
+pub fn CommandBus.new() -> CommandBus {
+    CommandBus {}
+}
+
+pub fn CommandBus.dispatch(mut bus: CommandBus, mut project: Project, move cmd: Command) -> bool {
+    let label = command_label(cmd)
+    let before = project.clone()
+    let changed = apply_command(mut project, move cmd)
+    if changed {
+        if bus.undo_stack.len() >= bus.max_depth {
+            let trimmed: Vec<HistoryEntry> = []
+            for i in 1u64..bus.undo_stack.len() {
+                trimmed.push(bus.undo_stack[i].clone())
+            }
+            bus.undo_stack = move trimmed
+        }
+        bus.undo_stack.push(HistoryEntry { label: label, snapshot: move before })
+        bus.redo_stack.clear()
+    }
+    changed
+}
+
+/// Begins a coalesced drag interaction (e.g. scrubbing a slider or dragging a clip).
+pub fn CommandBus.begin_drag(mut bus: CommandBus, project: Project, label: str) {
+    if bus.drag_base.is_none() {
+        bus.drag_base = .Some(HistoryEntry { label: label.clone(), snapshot: project.clone() })
+    }
+}
+
+/// Commits the coalesced drag as a single atomic Undo entry.
+pub fn CommandBus.commit_drag(mut bus: CommandBus) {
+    let base = std.mem.replace(mut bus.drag_base, .None)
+    if base is .Some(entry) {
+        bus.undo_stack.push(move entry)
+        bus.redo_stack.clear()
+    }
+}
+
+pub fn CommandBus.undo(mut bus: CommandBus, mut project: Project) -> Option<str> {
+    let entry = try { bus.undo_stack.pop()? } catch { std.NotFound => return .None }
+    let label = entry.label.clone()
+    bus.redo_stack.push(HistoryEntry { label: entry.label, snapshot: project.clone() })
+    project = entry.snapshot
+    .Some(label)
+}
+
+pub fn CommandBus.redo(mut bus: CommandBus, mut project: Project) -> Option<str> {
+    let entry = try { bus.redo_stack.pop()? } catch { std.NotFound => return .None }
+    let label = entry.label.clone()
+    bus.undo_stack.push(HistoryEntry { label: entry.label, snapshot: project.clone() })
+    project = entry.snapshot
+    .Some(label)
+}
+
+pub fn CommandBus.can_undo(bus: CommandBus) -> bool {
+    !bus.undo_stack.is_empty()
+}
+
+pub fn CommandBus.can_redo(bus: CommandBus) -> bool {
+    !bus.redo_stack.is_empty()
+}

@@ -1,0 +1,198 @@
+/// Vampire BloodUI — Theme tokens, surface elevation, UI gamma scaling,
+/// and WCAG 2.1 AA contrast verification for Blood 0.0.25 desktop apps.
+namespace vampire_ui
+
+@derive(Eq, Show, Copy)
+pub enum StudioTheme {
+    VampixRed,
+    StudioBlue,
+    VampixLight,
+}
+
+@derive(Eq, Show, Copy)
+pub enum HandleSize {
+    Small,
+    Medium,
+    Large,
+}
+
+pub fn studio_theme_name(t: StudioTheme) -> str {
+    match t {
+        .VampixRed => "Vampix Red",
+        .StudioBlue => "Studio Blue",
+        .VampixLight => "Vampix Light",
+    }
+}
+
+pub fn handle_size_name(s: HandleSize) -> str {
+    match s {
+        .Small => "Small",
+        .Medium => "Medium",
+        .Large => "Large",
+    }
+}
+
+pub fn handle_radius_pt(s: HandleSize) -> f32 {
+    match s {
+        .Small => 3.5f32,
+        .Medium => 4.8f32,
+        .Large => 6.4f32,
+    }
+}
+
+/// Complete surface elevation & ink token palette for a pro dark/light desktop studio.
+/// Always compute this from `studio_palette_for(...)` and pass it into your view tree.
+/// Never retain `ui.StyleId` across frames; pass `StudioPalette` and `ui.Style` values instead.
+@derive(Copy)
+pub struct StudioPalette {
+    chrome_bg: ui.Color,
+    chrome_grad_a: ui.Color,
+    chrome_grad_b: ui.Color,
+    panel_bg: ui.Color,
+    card_bg: ui.Color,
+    card_active_bg: ui.Color,
+    well_bg: ui.Color,
+    border: ui.Color,
+    hairline: ui.Color,
+    text: ui.Color,
+    muted: ui.Color,
+    accent: ui.Color,
+    accent_text: ui.Color,
+    splitter: ui.Color,
+    tooltip_bg: ui.Color,
+    tooltip_text: ui.Color,
+}
+
+priv fn scale_chan(c: u8, gamma: u8) -> u8 {
+    let g: i64 = if gamma < 80u8 { 80i64 } else if gamma > 120u8 { 120i64 } else { gamma.to_i64() }
+    let v: i64 = (c.to_i64() * g + 50i64) / 100i64
+    if v < 0i64 { 0u8 } else if v > 255i64 { 255u8 } else { v.to_u8() }
+}
+
+priv fn rgb_gamma(r: u8, g: u8, b: u8, gamma: u8) -> ui.Color {
+    ui.Color.srgb(scale_chan(r, gamma), scale_chan(g, gamma), scale_chan(b, gamma), 1.0)
+}
+
+/// Returns the surface & ink palette for `theme`, with user-adjustable
+/// `backdrop_gray` (e.g. 28..64 for dark canvas wells) and `ui_gamma` (80..120, default 100).
+pub fn studio_palette_for(theme: StudioTheme, backdrop_gray: u8, ui_gamma: u8) -> StudioPalette {
+    let well = ui.Color.srgb(backdrop_gray, backdrop_gray, backdrop_gray, 1.0)
+    match theme {
+        .VampixRed => StudioPalette {
+            chrome_bg: rgb_gamma(22u8, 23u8, 27u8, ui_gamma),
+            chrome_grad_a: rgb_gamma(46u8, 24u8, 31u8, ui_gamma),
+            chrome_grad_b: rgb_gamma(26u8, 27u8, 32u8, ui_gamma),
+            panel_bg: rgb_gamma(30u8, 31u8, 37u8, ui_gamma),
+            card_bg: rgb_gamma(39u8, 41u8, 48u8, ui_gamma),
+            card_active_bg: rgb_gamma(56u8, 32u8, 39u8, ui_gamma),
+            well_bg: well,
+            border: ui.Color.from_rgb(0x121317u32, 1.0),
+            hairline: ui.Color.srgb(255u8, 255u8, 255u8, 0.08),
+            text: ui.Color.from_rgb(0xf2f3f7u32, 1.0),
+            muted: ui.Color.from_rgb(0x9da1b0u32, 1.0),
+            accent: ui.Color.from_rgb(0xc81e35u32, 1.0),
+            accent_text: ui.Color.from_rgb(0xffffffu32, 1.0),
+            splitter: ui.Color.srgb(255u8, 255u8, 255u8, 0.06),
+            tooltip_bg: ui.Color.from_rgb(0x141519u32, 0.96),
+            tooltip_text: ui.Color.from_rgb(0xf5f6fau32, 1.0),
+        },
+        .StudioBlue => StudioPalette {
+            chrome_bg: rgb_gamma(22u8, 23u8, 27u8, ui_gamma),
+            chrome_grad_a: rgb_gamma(24u8, 36u8, 52u8, ui_gamma),
+            chrome_grad_b: rgb_gamma(26u8, 27u8, 32u8, ui_gamma),
+            panel_bg: rgb_gamma(30u8, 31u8, 37u8, ui_gamma),
+            card_bg: rgb_gamma(39u8, 41u8, 48u8, ui_gamma),
+            card_active_bg: rgb_gamma(29u8, 45u8, 64u8, ui_gamma),
+            well_bg: well,
+            border: ui.Color.from_rgb(0x121317u32, 1.0),
+            hairline: ui.Color.srgb(255u8, 255u8, 255u8, 0.08),
+            text: ui.Color.from_rgb(0xf2f3f7u32, 1.0),
+            muted: ui.Color.from_rgb(0x9da1b0u32, 1.0),
+            accent: ui.Color.from_rgb(0x2074c4u32, 1.0),
+            accent_text: ui.Color.from_rgb(0xffffffu32, 1.0),
+            splitter: ui.Color.srgb(255u8, 255u8, 255u8, 0.06),
+            tooltip_bg: ui.Color.from_rgb(0x141519u32, 0.96),
+            tooltip_text: ui.Color.from_rgb(0xf5f6fau32, 1.0),
+        },
+        .VampixLight => StudioPalette {
+            chrome_bg: rgb_gamma(234u8, 237u8, 242u8, ui_gamma),
+            chrome_grad_a: rgb_gamma(249u8, 234u8, 238u8, ui_gamma),
+            chrome_grad_b: rgb_gamma(243u8, 245u8, 248u8, ui_gamma),
+            panel_bg: rgb_gamma(245u8, 246u8, 249u8, ui_gamma),
+            card_bg: ui.Color.from_rgb(0xffffffu32, 1.0),
+            card_active_bg: ui.Color.from_rgb(0xfcecefu32, 1.0),
+            well_bg: well,
+            border: ui.Color.from_rgb(0xd0d5ddu32, 1.0),
+            hairline: ui.Color.srgb(0u8, 0u8, 0u8, 0.06),
+            text: ui.Color.from_rgb(0x18191eu32, 1.0),
+            muted: ui.Color.from_rgb(0x4b4e59u32, 1.0),
+            accent: ui.Color.from_rgb(0xc81e35u32, 1.0),
+            accent_text: ui.Color.from_rgb(0xffffffu32, 1.0),
+            splitter: ui.Color.srgb(0u8, 0u8, 0u8, 0.08),
+            tooltip_bg: ui.Color.from_rgb(0x1b1c22u32, 0.96),
+            tooltip_text: ui.Color.from_rgb(0xffffffu32, 1.0),
+        },
+    }
+}
+
+/// Bridges `StudioTheme` to `ui.tokens.Theme` for the few `ui.kit` primitives
+/// that still need a `Theme` (such as `ui.kit.field` and `ui.kit.slider`).
+pub fn kit_theme_for(theme: StudioTheme) -> ui.tokens.Theme {
+    match theme {
+        .VampixLight => ui.tokens.Theme.Light,
+        .StudioBlue => ui.tokens.Theme.Dark,
+        .VampixRed => ui.tokens.Theme.Dark,
+    }
+}
+
+priv fn srgb_to_linear_f32(u: u8) -> f32 {
+    let s: f32 = u.to_u32().to_f32() / 255.0f32
+    if s <= 0.04045f32 {
+        s / 12.92f32
+    } else {
+        std.f32.pow((s + 0.055f32) / 1.055f32, 2.4f32)
+    }
+}
+
+priv fn color_rgb(r: u8, g: u8, b: u8) -> color.Rgb {
+    color.Rgb { r: srgb_to_linear_f32(r), g: srgb_to_linear_f32(g), b: srgb_to_linear_f32(b) }
+}
+
+priv fn min_f64(a: f64, b: f64) -> f64 { if a < b { a } else { b } }
+
+/// Computes the minimum WCAG 2.1 contrast ratio across all primary UI surfaces for `theme`
+/// using `pkg/color.contrast_ratio`. All shipped themes must meet AA (>= 4.5:1).
+pub fn theme_wcag_min_contrast(theme: StudioTheme) -> f64 {
+    match theme {
+        .VampixRed => {
+            let txt = color_rgb(0xf2u8, 0xf3u8, 0xf7u8)
+            let wht = color_rgb(255u8, 255u8, 255u8)
+            let r1: f64 = color.contrast_ratio(txt, color_rgb(22u8, 23u8, 27u8))
+            let r2: f64 = color.contrast_ratio(txt, color_rgb(30u8, 31u8, 37u8))
+            let r3: f64 = color.contrast_ratio(txt, color_rgb(39u8, 41u8, 48u8))
+            let r4: f64 = color.contrast_ratio(txt, color_rgb(56u8, 32u8, 39u8))
+            let r5: f64 = color.contrast_ratio(wht, color_rgb(0xc8u8, 0x1eu8, 0x35u8))
+            min_f64(r1, min_f64(r2, min_f64(r3, min_f64(r4, r5))))
+        },
+        .StudioBlue => {
+            let txt = color_rgb(0xf2u8, 0xf3u8, 0xf7u8)
+            let wht = color_rgb(255u8, 255u8, 255u8)
+            let r1: f64 = color.contrast_ratio(txt, color_rgb(22u8, 23u8, 27u8))
+            let r2: f64 = color.contrast_ratio(txt, color_rgb(30u8, 31u8, 37u8))
+            let r3: f64 = color.contrast_ratio(txt, color_rgb(39u8, 41u8, 48u8))
+            let r4: f64 = color.contrast_ratio(txt, color_rgb(29u8, 45u8, 64u8))
+            let r5: f64 = color.contrast_ratio(wht, color_rgb(0x20u8, 0x74u8, 0xc4u8))
+            min_f64(r1, min_f64(r2, min_f64(r3, min_f64(r4, r5))))
+        },
+        .VampixLight => {
+            let txt = color_rgb(0x18u8, 0x19u8, 0x1eu8)
+            let wht = color_rgb(255u8, 255u8, 255u8)
+            let r1: f64 = color.contrast_ratio(txt, color_rgb(234u8, 237u8, 242u8))
+            let r2: f64 = color.contrast_ratio(txt, color_rgb(245u8, 246u8, 249u8))
+            let r3: f64 = color.contrast_ratio(txt, color_rgb(255u8, 255u8, 255u8))
+            let r4: f64 = color.contrast_ratio(txt, color_rgb(0xfcu8, 0xecu8, 0xefu8))
+            let r5: f64 = color.contrast_ratio(wht, color_rgb(0xc8u8, 0x1eu8, 0x35u8))
+            min_f64(r1, min_f64(r2, min_f64(r3, min_f64(r4, r5))))
+        },
+    }
+}

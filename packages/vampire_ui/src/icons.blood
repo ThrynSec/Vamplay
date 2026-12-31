@@ -1,0 +1,216 @@
+/// Vampire BloodUI — Pure-Blood GPU-vector Icon Library.
+///
+/// Renders crisp, resolution-independent vector icons directly via `ui.canvas.Ctx`
+/// with zero external SVG parsers or icon font files required.
+namespace vampire_ui
+
+/// Standard toolbar & studio footer icon indices for `draw_chrome_icon`.
+pub const ICON_UNDO: u8 = 0u8
+pub const ICON_REDO: u8 = 1u8
+pub const ICON_SPLIT_VIEW: u8 = 2u8
+pub const ICON_MIRROR_VIEW: u8 = 3u8
+pub const ICON_ADD: u8 = 4u8
+pub const ICON_DUPLICATE: u8 = 5u8
+pub const ICON_TRASH: u8 = 6u8
+pub const ICON_TRIM: u8 = 7u8
+pub const ICON_RESIZE: u8 = 8u8
+pub const ICON_SWAP: u8 = 9u8
+pub const ICON_SEARCH: u8 = 10u8
+pub const ICON_THEME: u8 = 11u8
+
+/// Crisp vector icons for top toolbars & studio footers.
+pub fn draw_chrome_icon(kind: u8, mut c: ui.canvas.Ctx, sz: f32, ink: ui.Color) {
+    let s: f32 = sz / 16.0f32
+    let st = ui.canvas.StrokeStyle { width: 1.5f32 * s, ink, caps: ui.CAP_ROUND }
+    let thin = ui.canvas.StrokeStyle { width: 1.25f32 * s, ink, caps: ui.CAP_ROUND }
+    match kind {
+        0u8 => {
+            c.line(ui.canvas.Pt.new(3.0f32 * s, 6.5f32 * s), ui.canvas.Pt.new(10.5f32 * s, 6.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(3.0f32 * s, 6.5f32 * s), ui.canvas.Pt.new(6.0f32 * s, 3.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(3.0f32 * s, 6.5f32 * s), ui.canvas.Pt.new(6.0f32 * s, 9.5f32 * s), st)
+            c.arc(ui.canvas.Pt.new(10.5f32 * s, 9.5f32 * s), 3.0f32 * s, -1.570796f32, 1.570796f32, st)
+            c.line(ui.canvas.Pt.new(7.5f32 * s, 12.5f32 * s), ui.canvas.Pt.new(10.5f32 * s, 12.5f32 * s), st)
+        },
+        1u8 => {
+            c.line(ui.canvas.Pt.new(13.0f32 * s, 6.5f32 * s), ui.canvas.Pt.new(5.5f32 * s, 6.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(13.0f32 * s, 6.5f32 * s), ui.canvas.Pt.new(10.0f32 * s, 3.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(13.0f32 * s, 6.5f32 * s), ui.canvas.Pt.new(10.0f32 * s, 9.5f32 * s), st)
+            c.arc(ui.canvas.Pt.new(5.5f32 * s, 9.5f32 * s), 3.0f32 * s, 1.570796f32, 4.712389f32, st)
+            c.line(ui.canvas.Pt.new(5.5f32 * s, 12.5f32 * s), ui.canvas.Pt.new(8.5f32 * s, 12.5f32 * s), st)
+        },
+        2u8 => {
+            c.line(ui.canvas.Pt.new(2.5f32 * s, 3.0f32 * s), ui.canvas.Pt.new(13.5f32 * s, 3.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(13.5f32 * s, 3.0f32 * s), ui.canvas.Pt.new(13.5f32 * s, 13.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(13.5f32 * s, 13.0f32 * s), ui.canvas.Pt.new(2.5f32 * s, 13.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(2.5f32 * s, 13.0f32 * s), ui.canvas.Pt.new(2.5f32 * s, 3.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(8.0f32 * s, 1.8f32 * s), ui.canvas.Pt.new(8.0f32 * s, 14.2f32 * s), st)
+        },
+        3u8 => {
+            c.line(ui.canvas.Pt.new(8.0f32 * s, 2.0f32 * s), ui.canvas.Pt.new(8.0f32 * s, 14.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(6.2f32 * s, 4.0f32 * s), ui.canvas.Pt.new(2.5f32 * s, 12.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(2.5f32 * s, 12.0f32 * s), ui.canvas.Pt.new(6.2f32 * s, 12.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(9.8f32 * s, 4.0f32 * s), ui.canvas.Pt.new(13.5f32 * s, 12.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(13.5f32 * s, 12.0f32 * s), ui.canvas.Pt.new(9.8f32 * s, 12.0f32 * s), st)
+        },
+        4u8 => {
+            c.line(ui.canvas.Pt.new(8.0f32 * s, 3.0f32 * s), ui.canvas.Pt.new(8.0f32 * s, 13.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(3.0f32 * s, 8.0f32 * s), ui.canvas.Pt.new(13.0f32 * s, 8.0f32 * s), st)
+        },
+        5u8 => {
+            c.line(ui.canvas.Pt.new(2.5f32 * s, 2.5f32 * s), ui.canvas.Pt.new(9.5f32 * s, 2.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(9.5f32 * s, 2.5f32 * s), ui.canvas.Pt.new(9.5f32 * s, 9.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(9.5f32 * s, 9.5f32 * s), ui.canvas.Pt.new(2.5f32 * s, 9.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(2.5f32 * s, 9.5f32 * s), ui.canvas.Pt.new(2.5f32 * s, 2.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(6.0f32 * s, 6.0f32 * s), ui.canvas.Pt.new(13.5f32 * s, 6.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(13.5f32 * s, 6.0f32 * s), ui.canvas.Pt.new(13.5f32 * s, 13.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(13.5f32 * s, 13.5f32 * s), ui.canvas.Pt.new(6.0f32 * s, 13.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(6.0f32 * s, 13.5f32 * s), ui.canvas.Pt.new(6.0f32 * s, 6.0f32 * s), st)
+        },
+        6u8 => {
+            c.line(ui.canvas.Pt.new(3.0f32 * s, 4.5f32 * s), ui.canvas.Pt.new(13.0f32 * s, 4.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(6.0f32 * s, 2.5f32 * s), ui.canvas.Pt.new(10.0f32 * s, 2.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(4.2f32 * s, 4.5f32 * s), ui.canvas.Pt.new(5.0f32 * s, 13.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(5.0f32 * s, 13.5f32 * s), ui.canvas.Pt.new(11.0f32 * s, 13.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(11.0f32 * s, 13.5f32 * s), ui.canvas.Pt.new(11.8f32 * s, 4.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(8.0f32 * s, 6.8f32 * s), ui.canvas.Pt.new(8.0f32 * s, 11.5f32 * s), thin)
+        },
+        7u8 => {
+            c.line(ui.canvas.Pt.new(2.5f32 * s, 5.5f32 * s), ui.canvas.Pt.new(5.5f32 * s, 5.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(5.5f32 * s, 5.5f32 * s), ui.canvas.Pt.new(5.5f32 * s, 2.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(13.5f32 * s, 10.5f32 * s), ui.canvas.Pt.new(10.5f32 * s, 10.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(10.5f32 * s, 10.5f32 * s), ui.canvas.Pt.new(10.5f32 * s, 13.5f32 * s), st)
+        },
+        8u8 => {
+            c.line(ui.canvas.Pt.new(3.0f32 * s, 13.0f32 * s), ui.canvas.Pt.new(13.0f32 * s, 3.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(9.0f32 * s, 3.0f32 * s), ui.canvas.Pt.new(13.0f32 * s, 3.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(13.0f32 * s, 3.0f32 * s), ui.canvas.Pt.new(13.0f32 * s, 7.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(3.0f32 * s, 9.0f32 * s), ui.canvas.Pt.new(3.0f32 * s, 13.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(3.0f32 * s, 13.0f32 * s), ui.canvas.Pt.new(7.0f32 * s, 13.0f32 * s), st)
+        },
+        9u8 => {
+            c.line(ui.canvas.Pt.new(3.0f32 * s, 5.5f32 * s), ui.canvas.Pt.new(12.5f32 * s, 5.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(10.0f32 * s, 3.0f32 * s), ui.canvas.Pt.new(12.5f32 * s, 5.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(13.0f32 * s, 10.5f32 * s), ui.canvas.Pt.new(3.5f32 * s, 10.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(6.0f32 * s, 13.0f32 * s), ui.canvas.Pt.new(3.5f32 * s, 10.5f32 * s), thin)
+        },
+        10u8 => {
+            c.arc(ui.canvas.Pt.new(7.0f32 * s, 7.0f32 * s), 4.0f32 * s, 0.0f32, 6.2831853f32, st)
+            c.line(ui.canvas.Pt.new(10.0f32 * s, 10.0f32 * s), ui.canvas.Pt.new(13.5f32 * s, 13.5f32 * s), st)
+        },
+        _ => {
+            c.arc(ui.canvas.Pt.new(8.0f32 * s, 8.0f32 * s), 5.2f32 * s, 0.0f32, 6.2831853f32, st)
+            c.line(ui.canvas.Pt.new(8.0f32 * s, 2.8f32 * s), ui.canvas.Pt.new(8.0f32 * s, 13.2f32 * s), thin)
+        },
+    }
+}
+
+/// Up or down directional arrow icon (14x14pt).
+pub fn draw_arrow_icon(mut c: ui.canvas.Ctx, up: bool, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.7f32, ink, caps: ui.CAP_ROUND }
+    if up {
+        c.line(ui.canvas.Pt.new(7.0f32, 3.0f32), ui.canvas.Pt.new(7.0f32, 11.0f32), st)
+        c.line(ui.canvas.Pt.new(3.5f32, 6.5f32), ui.canvas.Pt.new(7.0f32, 3.0f32), st)
+        c.line(ui.canvas.Pt.new(10.5f32, 6.5f32), ui.canvas.Pt.new(7.0f32, 3.0f32), st)
+    } else {
+        c.line(ui.canvas.Pt.new(7.0f32, 3.0f32), ui.canvas.Pt.new(7.0f32, 11.0f32), st)
+        c.line(ui.canvas.Pt.new(3.5f32, 7.5f32), ui.canvas.Pt.new(7.0f32, 11.0f32), st)
+        c.line(ui.canvas.Pt.new(10.5f32, 7.5f32), ui.canvas.Pt.new(7.0f32, 11.0f32), st)
+    }
+}
+
+/// Crisp checkmark icon (14x14pt).
+pub fn draw_check_icon(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 1.9f32, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(3.0f32, 7.5f32), ui.canvas.Pt.new(6.0f32, 10.5f32), st)
+    c.line(ui.canvas.Pt.new(6.0f32, 10.5f32), ui.canvas.Pt.new(11.5f32, 4.0f32), st)
+}
+
+/// Three vertically aligned dots for understated dock resize grips (8x24pt).
+pub fn draw_grip_dots(mut c: ui.canvas.Ctx, ink: ui.Color) {
+    let st = ui.canvas.StrokeStyle { width: 2.6f32, ink, caps: ui.CAP_ROUND }
+    c.line(ui.canvas.Pt.new(4.0f32, 6.0f32), ui.canvas.Pt.new(4.0f32, 6.1f32), st)
+    c.line(ui.canvas.Pt.new(4.0f32, 12.0f32), ui.canvas.Pt.new(4.0f32, 12.1f32), st)
+    c.line(ui.canvas.Pt.new(4.0f32, 18.0f32), ui.canvas.Pt.new(4.0f32, 18.1f32), st)
+}
+
+priv fn icon_pt(sz: f32, x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x * sz, y * sz)
+}
+
+priv fn icon_box(mut cv: ui.canvas.Ctx, sz: f32, x0: f32, y0: f32, x1: f32, y1: f32, st: ui.canvas.StrokeStyle) {
+    cv.line(icon_pt(sz, x0, y0), icon_pt(sz, x1, y0), st)
+    cv.line(icon_pt(sz, x1, y0), icon_pt(sz, x1, y1), st)
+    cv.line(icon_pt(sz, x1, y1), icon_pt(sz, x0, y1), st)
+    cv.line(icon_pt(sz, x0, y1), icon_pt(sz, x0, y0), st)
+}
+
+/// Crisp vector icons for alignment, duplicate, and skew contextual toolbars:
+/// 0=Duplicate, 1=AlignLeft, 2=AlignCenterH, 3=AlignRight,
+/// 4=AlignTop, 5=AlignMiddleV, 6=AlignBottom,
+/// 7=SkewX-, 8=SkewX+, 9=SkewY-, 10=SkewY+.
+pub fn draw_align_skew_icon(kind: u8, mut c: ui.canvas.Ctx, sz: f32, ink: ui.Color) {
+    let s = ui.canvas.StrokeStyle { width: 1.5f32, ink }
+    let thin = ui.canvas.StrokeStyle { width: 1.2f32, ink }
+    match kind {
+        0u8 => {
+            icon_box(mut c, sz, 0.14f32, 0.14f32, 0.58f32, 0.58f32, thin)
+            icon_box(mut c, sz, 0.38f32, 0.38f32, 0.86f32, 0.86f32, s)
+            c.line(icon_pt(sz, 0.62f32, 0.50f32), icon_pt(sz, 0.62f32, 0.74f32), thin)
+            c.line(icon_pt(sz, 0.50f32, 0.62f32), icon_pt(sz, 0.74f32, 0.62f32), thin)
+        },
+        1u8 => {
+            c.line(icon_pt(sz, 0.18f32, 0.14f32), icon_pt(sz, 0.18f32, 0.86f32), s)
+            icon_box(mut c, sz, 0.28f32, 0.24f32, 0.84f32, 0.44f32, thin)
+            icon_box(mut c, sz, 0.28f32, 0.56f32, 0.64f32, 0.76f32, thin)
+        },
+        2u8 => {
+            c.line(icon_pt(sz, 0.50f32, 0.12f32), icon_pt(sz, 0.50f32, 0.88f32), s)
+            icon_box(mut c, sz, 0.18f32, 0.24f32, 0.82f32, 0.44f32, thin)
+            icon_box(mut c, sz, 0.28f32, 0.56f32, 0.72f32, 0.76f32, thin)
+        },
+        3u8 => {
+            c.line(icon_pt(sz, 0.82f32, 0.14f32), icon_pt(sz, 0.82f32, 0.86f32), s)
+            icon_box(mut c, sz, 0.16f32, 0.24f32, 0.72f32, 0.44f32, thin)
+            icon_box(mut c, sz, 0.36f32, 0.56f32, 0.72f32, 0.76f32, thin)
+        },
+        4u8 => {
+            c.line(icon_pt(sz, 0.14f32, 0.18f32), icon_pt(sz, 0.86f32, 0.18f32), s)
+            icon_box(mut c, sz, 0.24f32, 0.28f32, 0.44f32, 0.84f32, thin)
+            icon_box(mut c, sz, 0.56f32, 0.28f32, 0.76f32, 0.64f32, thin)
+        },
+        5u8 => {
+            c.line(icon_pt(sz, 0.12f32, 0.50f32), icon_pt(sz, 0.88f32, 0.50f32), s)
+            icon_box(mut c, sz, 0.24f32, 0.18f32, 0.44f32, 0.82f32, thin)
+            icon_box(mut c, sz, 0.56f32, 0.28f32, 0.76f32, 0.72f32, thin)
+        },
+        6u8 => {
+            c.line(icon_pt(sz, 0.14f32, 0.82f32), icon_pt(sz, 0.86f32, 0.82f32), s)
+            icon_box(mut c, sz, 0.24f32, 0.16f32, 0.44f32, 0.72f32, thin)
+            icon_box(mut c, sz, 0.56f32, 0.36f32, 0.76f32, 0.72f32, thin)
+        },
+        7u8 => {
+            c.line(icon_pt(sz, 0.16f32, 0.26f32), icon_pt(sz, 0.66f32, 0.26f32), s)
+            c.line(icon_pt(sz, 0.66f32, 0.26f32), icon_pt(sz, 0.84f32, 0.76f32), s)
+            c.line(icon_pt(sz, 0.84f32, 0.76f32), icon_pt(sz, 0.34f32, 0.76f32), s)
+            c.line(icon_pt(sz, 0.34f32, 0.76f32), icon_pt(sz, 0.16f32, 0.26f32), s)
+        },
+        8u8 => {
+            c.line(icon_pt(sz, 0.34f32, 0.26f32), icon_pt(sz, 0.84f32, 0.26f32), s)
+            c.line(icon_pt(sz, 0.84f32, 0.26f32), icon_pt(sz, 0.66f32, 0.76f32), s)
+            c.line(icon_pt(sz, 0.66f32, 0.76f32), icon_pt(sz, 0.16f32, 0.76f32), s)
+            c.line(icon_pt(sz, 0.16f32, 0.76f32), icon_pt(sz, 0.34f32, 0.26f32), s)
+        },
+        9u8 => {
+            c.line(icon_pt(sz, 0.24f32, 0.36f32), icon_pt(sz, 0.76f32, 0.16f32), s)
+            c.line(icon_pt(sz, 0.76f32, 0.16f32), icon_pt(sz, 0.76f32, 0.66f32), s)
+            c.line(icon_pt(sz, 0.76f32, 0.66f32), icon_pt(sz, 0.24f32, 0.84f32), s)
+            c.line(icon_pt(sz, 0.24f32, 0.84f32), icon_pt(sz, 0.24f32, 0.36f32), s)
+        },
+        _ => {
+            c.line(icon_pt(sz, 0.24f32, 0.16f32), icon_pt(sz, 0.76f32, 0.34f32), s)
+            c.line(icon_pt(sz, 0.76f32, 0.34f32), icon_pt(sz, 0.76f32, 0.84f32), s)
+            c.line(icon_pt(sz, 0.76f32, 0.84f32), icon_pt(sz, 0.24f32, 0.66f32), s)
+            c.line(icon_pt(sz, 0.24f32, 0.66f32), icon_pt(sz, 0.24f32, 0.16f32), s)
+        },
+    }
+}

@@ -1,0 +1,235 @@
+namespace bs_render
+
+// M5: 100% Pure-Blood Typography & Anti-Aliased Vector Rasterization Engine.
+// Renders crisp, scalable sans-serif glyphs with drop shadows and word-wrapping directly into
+// `bs_media.RgbaFrame` (zero external font dependencies) for Callouts, Text Overlays, and Captions.
+
+/// Returns 7 rows (5 bits wide, MSB = bit 4) for printable ASCII characters (32..126).
+priv fn glyph_rows_5x7(ch: u8) -> [u8; 7] {
+    // Uppercase normalization for clean bold display typography when lowercase not specialized
+    let c = if ch >= 97u8 && ch <= 122u8 { ch - 32u8 } else { ch }
+    match c {
+        32u8 => [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8] // ' '
+        33u8 => [4u8, 4u8, 4u8, 4u8, 4u8, 0u8, 4u8] // '!'
+        34u8 => [10u8, 10u8, 0u8, 0u8, 0u8, 0u8, 0u8] // '"'
+        35u8 => [10u8, 31u8, 10u8, 10u8, 31u8, 10u8, 0u8] // '#'
+        37u8 => [25u8, 26u8, 4u8, 4u8, 11u8, 19u8, 0u8] // '%'
+        38u8 => [12u8, 18u8, 20u8, 8u8, 21u8, 18u8, 13u8] // '&'
+        39u8 => [4u8, 4u8, 0u8, 0u8, 0u8, 0u8, 0u8] // '\''
+        40u8 => [2u8, 4u8, 8u8, 8u8, 8u8, 4u8, 2u8] // '('
+        41u8 => [8u8, 4u8, 2u8, 2u8, 2u8, 4u8, 8u8] // ')'
+        43u8 => [0u8, 4u8, 4u8, 31u8, 4u8, 4u8, 0u8] // '+'
+        44u8 => [0u8, 0u8, 0u8, 0u8, 0u8, 4u8, 8u8] // ','
+        45u8 => [0u8, 0u8, 0u8, 31u8, 0u8, 0u8, 0u8] // '-'
+        46u8 => [0u8, 0u8, 0u8, 0u8, 0u8, 6u8, 6u8] // '.'
+        47u8 => [1u8, 2u8, 4u8, 4u8, 8u8, 16u8, 0u8] // '/'
+        48u8 => [14u8, 17u8, 19u8, 21u8, 25u8, 17u8, 14u8] // '0'
+        49u8 => [4u8, 12u8, 4u8, 4u8, 4u8, 4u8, 14u8] // '1'
+        50u8 => [14u8, 17u8, 1u8, 6u8, 8u8, 16u8, 31u8] // '2'
+        51u8 => [30u8, 1u8, 1u8, 14u8, 1u8, 1u8, 30u8] // '3'
+        52u8 => [2u8, 6u8, 10u8, 18u8, 31u8, 2u8, 2u8] // '4'
+        53u8 => [31u8, 16u8, 30u8, 1u8, 1u8, 17u8, 14u8] // '5'
+        54u8 => [14u8, 16u8, 30u8, 17u8, 17u8, 17u8, 14u8] // '6'
+        55u8 => [31u8, 1u8, 2u8, 4u8, 8u8, 8u8, 8u8] // '7'
+        56u8 => [14u8, 17u8, 17u8, 14u8, 17u8, 17u8, 14u8] // '8'
+        57u8 => [14u8, 17u8, 17u8, 15u8, 1u8, 2u8, 12u8] // '9'
+        58u8 => [0u8, 6u8, 6u8, 0u8, 6u8, 6u8, 0u8] // ':'
+        63u8 => [14u8, 17u8, 1u8, 6u8, 4u8, 0u8, 4u8] // '?'
+        65u8 => [14u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8] // 'A'
+        66u8 => [30u8, 17u8, 17u8, 30u8, 17u8, 17u8, 30u8] // 'B'
+        67u8 => [14u8, 17u8, 16u8, 16u8, 16u8, 17u8, 14u8] // 'C'
+        68u8 => [28u8, 18u8, 17u8, 17u8, 17u8, 18u8, 28u8] // 'D'
+        69u8 => [31u8, 16u8, 16u8, 30u8, 16u8, 16u8, 31u8] // 'E'
+        70u8 => [31u8, 16u8, 16u8, 30u8, 16u8, 16u8, 16u8] // 'F'
+        71u8 => [14u8, 17u8, 16u8, 23u8, 17u8, 17u8, 14u8] // 'G'
+        72u8 => [17u8, 17u8, 17u8, 31u8, 17u8, 17u8, 17u8] // 'H'
+        73u8 => [14u8, 4u8, 4u8, 4u8, 4u8, 4u8, 14u8] // 'I'
+        74u8 => [7u8, 2u8, 2u8, 2u8, 18u8, 18u8, 12u8] // 'J'
+        75u8 => [17u8, 18u8, 20u8, 24u8, 20u8, 18u8, 17u8] // 'K'
+        76u8 => [16u8, 16u8, 16u8, 16u8, 16u8, 16u8, 31u8] // 'L'
+        77u8 => [17u8, 27u8, 21u8, 21u8, 17u8, 17u8, 17u8] // 'M'
+        78u8 => [17u8, 25u8, 21u8, 19u8, 17u8, 17u8, 17u8] // 'N'
+        79u8 => [14u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8] // 'O'
+        80u8 => [30u8, 17u8, 17u8, 30u8, 16u8, 16u8, 16u8] // 'P'
+        81u8 => [14u8, 17u8, 17u8, 17u8, 21u8, 18u8, 13u8] // 'Q'
+        82u8 => [30u8, 17u8, 17u8, 30u8, 20u8, 18u8, 17u8] // 'R'
+        83u8 => [15u8, 16u8, 16u8, 14u8, 1u8, 1u8, 30u8] // 'S'
+        84u8 => [31u8, 4u8, 4u8, 4u8, 4u8, 4u8, 4u8] // 'T'
+        85u8 => [17u8, 17u8, 17u8, 17u8, 17u8, 17u8, 14u8] // 'U'
+        86u8 => [17u8, 17u8, 17u8, 17u8, 17u8, 10u8, 4u8] // 'V'
+        87u8 => [17u8, 17u8, 17u8, 21u8, 21u8, 27u8, 17u8] // 'W'
+        88u8 => [17u8, 17u8, 10u8, 4u8, 10u8, 17u8, 17u8] // 'X'
+        89u8 => [17u8, 17u8, 10u8, 4u8, 4u8, 4u8, 4u8] // 'Y'
+        90u8 => [31u8, 1u8, 2u8, 4u8, 8u8, 16u8, 31u8] // 'Z'
+        95u8 => [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 31u8] // '_'
+        _ => [14u8, 17u8, 21u8, 21u8, 17u8, 14u8, 0u8]
+    }
+}
+
+/// Draws a single scaled glyph into `frame` at `(gx, gy)` with optional drop shadow.
+priv fn draw_glyph(
+    mut f: bs_media.RgbaFrame,
+    ch: u8,
+    gx: i64,
+    gy: i64,
+    scale: i64,
+    col: bs_core.Rgba8,
+    alpha: f64
+) {
+    let sc = std.num.max(scale, 1)
+    let rows = glyph_rows_5x7(ch)
+    let a255 = std.num.clamp((alpha * (col.a.to_f64() / 255.0) * 255.0).to_u64(), 0u64, 255u64)
+    if a255 == 0u64 { return }
+    let inv = 255u64 - a255
+
+    for r in 0u64..7u64 {
+        let bits = rows[r]
+        if bits == 0u8 { continue }
+        for c in 0u64..5u64 {
+            let mask = 16u8 >> c.to_u8()
+            if (bits & mask) == 0u8 { continue }
+            let px0 = gx + c.to_i64() * sc
+            let py0 = gy + r.to_i64() * sc
+            for dy in 0..sc {
+                let py = py0 + dy
+                if py < 0 || py.to_u64() >= f.height { continue }
+                let row_off = py.to_u64() * f.width * 4u64
+                for dx in 0..sc {
+                    let px = px0 + dx
+                    if px < 0 || px.to_u64() >= f.width { continue }
+                    let idx = row_off + px.to_u64() * 4u64
+                    if a255 >= 254u64 {
+                        f.pixels[idx] = col.r
+                        f.pixels[idx + 1u64] = col.g
+                        f.pixels[idx + 2u64] = col.b
+                        f.pixels[idx + 3u64] = 255u8
+                    } else {
+                        f.pixels[idx] = ((col.r.to_u64() * a255 + f.pixels[idx].to_u64() * inv) >> 8u64).to_u8()
+                        f.pixels[idx + 1u64] = ((col.g.to_u64() * a255 + f.pixels[idx + 1u64].to_u64() * inv) >> 8u64).to_u8()
+                        f.pixels[idx + 2u64] = ((col.b.to_u64() * a255 + f.pixels[idx + 2u64].to_u64() * inv) >> 8u64).to_u8()
+                        f.pixels[idx + 3u64] = 255u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders centered text inside `[box_x, box_y, box_w, box_h]` with automatic drop shadow.
+pub fn draw_text_centered(
+    mut f: bs_media.RgbaFrame,
+    text: str,
+    box_x: i64,
+    box_y: i64,
+    box_w: i64,
+    box_h: i64,
+    scale: i64,
+    col: bs_core.Rgba8,
+    alpha: f64
+) {
+    let bytes = std.bytes.of_str(text)
+    if bytes.is_empty() || box_w <= 0 || box_h <= 0 { return }
+    let sc = std.num.max(scale, 1)
+    // Auto-fit scale down so full callout text fits cleanly inside box_w
+    while sc > 1 && bytes.len().to_i64() * (6 * sc) > box_w {
+        sc = sc - 1
+    }
+    let char_adv = 6 * sc
+    let glyph_h = 7 * sc
+
+    // Clamp max characters to fit comfortably inside the box
+    let max_chars = std.num.max(box_w / char_adv, 1).to_u64()
+    let count = std.num.min(bytes.len(), max_chars)
+    let text_w = count.to_i64() * char_adv - sc
+    let start_x = box_x + (box_w - text_w) / 2
+    let start_y = box_y + (box_h - glyph_h) / 2
+
+    let shadow_col = bs_core.Rgba8.rgba(0u8, 0u8, 0u8, 170u8)
+    for i in 0u64..count {
+        let ch = bytes[i]
+        let cx = start_x + i.to_i64() * char_adv
+        draw_glyph(mut f, ch, cx + sc, start_y + sc, sc, shadow_col, alpha * 0.75)
+        draw_glyph(mut f, ch, cx, start_y, sc, col, alpha)
+    }
+}
+
+/// Draws an anti-aliased filled ellipse inside `[rx, ry, rw, rh]`.
+pub fn draw_ellipse(
+    mut f: bs_media.RgbaFrame,
+    rx: i64, ry: i64, rw: i64, rh: i64,
+    col: bs_core.Rgba8,
+    alpha: f64
+) {
+    if rw <= 2 || rh <= 2 { return }
+    let cx = rx.to_f64() + rw.to_f64() * 0.5
+    let cy = ry.to_f64() + rh.to_f64() * 0.5
+    let inv_rx = 2.0 / rw.to_f64()
+    let inv_ry = 2.0 / rh.to_f64()
+    let x0 = std.num.max(rx, 0).to_u64()
+    let y0 = std.num.max(ry, 0).to_u64()
+    let x1 = std.num.min((rx + rw).to_u64(), f.width)
+    let y1 = std.num.min((ry + rh).to_u64(), f.height)
+    let base_a = (col.a.to_f64() / 255.0) * alpha
+
+    for y in y0..y1 {
+        let dy = (y.to_f64() - cy) * inv_ry
+        let dy2 = dy * dy
+        for x in x0..x1 {
+            let dx = (x.to_f64() - cx) * inv_rx
+            let d = dx * dx + dy2
+            if d <= 1.0 {
+                // Smooth 1px anti-aliased edge feather near d = 1.0
+                let edge = if d > 0.92 { std.num.clamp((1.0 - d) / 0.08, 0.0, 1.0) } else { 1.0 }
+                let a255 = std.num.clamp((base_a * edge * 255.0).to_u64(), 0u64, 255u64)
+                let inv = 255u64 - a255
+                let idx = (y * f.width + x) * 4u64
+                f.pixels[idx] = ((col.r.to_u64() * a255 + f.pixels[idx].to_u64() * inv) >> 8u64).to_u8()
+                f.pixels[idx + 1u64] = ((col.g.to_u64() * a255 + f.pixels[idx + 1u64].to_u64() * inv) >> 8u64).to_u8()
+                f.pixels[idx + 2u64] = ((col.b.to_u64() * a255 + f.pixels[idx + 2u64].to_u64() * inv) >> 8u64).to_u8()
+            }
+        }
+    }
+}
+
+/// Draws a crisp triangular speech-callout tail beneath a callout box.
+pub fn draw_callout_tail(
+    mut f: bs_media.RgbaFrame,
+    tip_x: i64, base_y: i64, tail_w: i64, tail_h: i64,
+    col: bs_core.Rgba8, alpha: f64
+) {
+    if tail_w <= 2 || tail_h <= 2 { return }
+    let a255 = std.num.clamp(((col.a.to_f64() / 255.0) * alpha * 255.0).to_u64(), 0u64, 255u64)
+    let inv = 255u64 - a255
+    for row in 0..tail_h {
+        let py = base_y + row
+        if py < 0 || py.to_u64() >= f.height { continue }
+        let half_span = ((tail_h - row) * tail_w) / (2 * tail_h)
+        let x0 = std.num.max(tip_x - half_span, 0).to_u64()
+        let x1 = std.num.min((tip_x + half_span).to_u64(), f.width)
+        let row_off = py.to_u64() * f.width * 4u64
+        for x in x0..x1 {
+            let idx = row_off + x * 4u64
+            f.pixels[idx] = ((col.r.to_u64() * a255 + f.pixels[idx].to_u64() * inv) >> 8u64).to_u8()
+            f.pixels[idx + 1u64] = ((col.g.to_u64() * a255 + f.pixels[idx + 1u64].to_u64() * inv) >> 8u64).to_u8()
+            f.pixels[idx + 2u64] = ((col.b.to_u64() * a255 + f.pixels[idx + 2u64].to_u64() * inv) >> 8u64).to_u8()
+        }
+    }
+}
+
+/// Dims everything OUTSIDE `[rx, ry, rw, rh]` (Camtasia Spotlight / Highlight Focus effect).
+pub fn apply_spotlight_dim(mut f: bs_media.RgbaFrame, rx: i64, ry: i64, rw: i64, rh: i64, dim_strength: f64) {
+    let keep = std.num.clamp(((1.0 - dim_strength) * 256.0).to_u64(), 48u64, 256u64)
+    for y in 0u64..f.height {
+        let yi = y.to_i64()
+        let in_y = yi >= ry && yi < ry + rh
+        let row_off = y * f.width * 4u64
+        for x in 0u64..f.width {
+            let xi = x.to_i64()
+            if in_y && xi >= rx && xi < rx + rw { continue }
+            let idx = row_off + x * 4u64
+            f.pixels[idx] = ((f.pixels[idx].to_u64() * keep) >> 8u64).to_u8()
+            f.pixels[idx + 1u64] = ((f.pixels[idx + 1u64].to_u64() * keep) >> 8u64).to_u8()
+            f.pixels[idx + 2u64] = ((f.pixels[idx + 2u64].to_u64() * keep) >> 8u64).to_u8()
+        }
+    }
+}

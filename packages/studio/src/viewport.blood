@@ -1,0 +1,160 @@
+namespace bs_studio
+
+// M9 + Vampix Pro Viewport: Live GPU-composited frame + Scroll-to-Zoom (25%..400%)
+// + `v.canvas` Transform Gizmo overlay + direct mouse drag/scale + Vampix Transport Bar!
+
+pub fn draw_viewport(s: StudioState, mut v: ui.View<Msg>, p: serumui.Palette, t: StudioTheme) {
+    let comp_opt = s.active_comp()
+    let dur_ms: u64 = match comp_opt {
+        .Some(c) => std.num.max(c.duration_ms, 1000u64)
+        .None => 15000u64
+    }
+    let progress = std.num.clamp(s.playhead_ms.to_f32() / dur_ms.to_f32(), 0.0, 1.0)
+    let render_ms_tenths = s.last_render_us / 100u64
+    let r_whole = render_ms_tenths / 10u64
+    let r_frac = render_ms_tenths % 10u64
+    let zoom_pct = (s.viewport_zoom * 100.0 + 0.5).to_u64()
+
+    let canvas_st = v.style(ui.Style { bg: .Some(t.canvas_bg), clip_children: true })
+    let transport_st = v.style(ui.Style {
+        bg: .Some(t.bar_bg)
+        border: .Some(t.hairline)
+        border_w: 1.0
+        pad: ui.Insets.xy(10.0, 4.0)
+    })
+    let frame_border_st = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(0x000000u32, 1.0))
+        border: .Some(t.crimson_hairline)
+        border_w: 1.0
+    })
+    let play_circle_st = v.style(ui.Style {
+        bg: .Some(if s.playing { t.accent } else { t.tile_bg })
+        hover_bg: .Some(if s.playing { t.accent_bright } else { t.tile_hover })
+        border: .Some(if s.playing { t.accent_bright } else { t.hairline })
+        border_w: 1.0
+        corners: .Capsule
+    })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MONO), color: .Some(t.text_muted) })
+
+    let base_w: f32 = if s.properties_open { 620.0 } else { 768.0 }
+    let base_h: f32 = if s.properties_open { 349.0 } else { 432.0 }
+    let disp_w: f32 = base_w * s.viewport_zoom
+    let disp_h: f32 = base_h * s.viewport_zoom
+
+    v.col("viewport_zone", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+        // Matte Charcoal Canvas Well with Scroll-to-Zoom & M9 Interactive Gizmo Overlay
+        v.col("vp_canvas_area", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: canvas_st }) { mut v =>
+            v.space()
+            v.stack("vp_frame_box", ui.Box { w: .Fixed { pt: disp_w }, h: .Fixed { pt: disp_h }, style: frame_border_st }) { mut v =>
+                if !s.viewport_img.is_none() {
+                    v.image("vp_live_tex", ui.Size { w: disp_w, h: disp_h }, s.viewport_img)
+                    v.decorative()
+                } else {
+                    v.text("vp_wait", "Initializing GPU compositor...", muted_st)
+                }
+
+                // M9: Lightweight v.canvas Transform Gizmo & Safe Guides Overlay
+                v.canvas("vp_gizmo_overlay", ui.Size { w: disp_w, h: disp_h }, |mut c, _tm| {
+                    if s.project.guides.show_safe_guides {
+                        let g_st = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.from_rgb(0x6cc24au32, 0.45) }
+                        let mx = disp_w * 0.08
+                        let my = disp_h * 0.08
+                        c.line(ui.canvas.Pt { x: mx, y: my }, ui.canvas.Pt { x: disp_w - mx, y: my }, g_st)
+                        c.line(ui.canvas.Pt { x: disp_w - mx, y: my }, ui.canvas.Pt { x: disp_w - mx, y: disp_h - my }, g_st)
+                        c.line(ui.canvas.Pt { x: disp_w - mx, y: disp_h - my }, ui.canvas.Pt { x: mx, y: disp_h - my }, g_st)
+                        c.line(ui.canvas.Pt { x: mx, y: disp_h - my }, ui.canvas.Pt { x: mx, y: my }, g_st)
+                    }
+                    if s.project.guides.show_vertical_9x16 {
+                        let v_st = ui.canvas.StrokeStyle { width: 1.2, ink: ui.Color.from_rgb(0x38bdf8u32, 0.75) }
+                        let sw = disp_h * (9.0 / 16.0)
+                        let lx = (disp_w - sw) * 0.5
+                        c.line(ui.canvas.Pt { x: lx, y: 0.0 }, ui.canvas.Pt { x: lx, y: disp_h }, v_st)
+                        c.line(ui.canvas.Pt { x: lx + sw, y: 0.0 }, ui.canvas.Pt { x: lx + sw, y: disp_h }, v_st)
+                    }
+
+                    if s.selected_clip() is .Some(clip) {
+                        let sx = disp_w / 1920.0
+                        let sy = disp_h / 1080.0
+                        let local_ms = if s.playhead_ms >= clip.start_ms { s.playhead_ms - clip.start_ms } else { 0u64 }
+                        let wt = bs_core.eval_clip_transform(clip, local_ms)
+                        let bw = match clip.kind {
+                            .Annotation(ann) => ann.width.to_f32() * sx * wt.scale_x.to_f32()
+                            _ => disp_w * 0.86 * wt.scale_x.to_f32()
+                        }
+                        let bh = match clip.kind {
+                            .Annotation(ann) => ann.height.to_f32() * sy * wt.scale_y.to_f32()
+                            _ => disp_h * 0.86 * wt.scale_y.to_f32()
+                        }
+                        let cx = disp_w * 0.5 + wt.x.to_f32() * sx
+                        let cy = disp_h * 0.5 + wt.y.to_f32() * sy
+                        let x0 = cx - bw * 0.5
+                        let y0 = cy - bh * 0.5
+                        let x1 = cx + bw * 0.5
+                        let y1 = cy + bh * 0.5
+
+                        let box_st = ui.canvas.StrokeStyle { width: 1.4, ink: t.accent_bright }
+                        let h_st = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.from_rgb(0xffffffu32, 0.95) }
+                        c.line(ui.canvas.Pt { x: x0, y: y0 }, ui.canvas.Pt { x: x1, y: y0 }, box_st)
+                        c.line(ui.canvas.Pt { x: x1, y: y0 }, ui.canvas.Pt { x: x1, y: y1 }, box_st)
+                        c.line(ui.canvas.Pt { x: x1, y: y1 }, ui.canvas.Pt { x: x0, y: y1 }, box_st)
+                        c.line(ui.canvas.Pt { x: x0, y: y1 }, ui.canvas.Pt { x: x0, y: y0 }, box_st)
+
+                        c.arc(ui.canvas.Pt { x: x0, y: y0 }, 4.0, 0.0, 6.283, h_st)
+                        c.arc(ui.canvas.Pt { x: x1, y: y0 }, 4.0, 0.0, 6.283, h_st)
+                        c.arc(ui.canvas.Pt { x: x0, y: y1 }, 4.0, 0.0, 6.283, h_st)
+                        c.arc(ui.canvas.Pt { x: x1, y: y1 }, 4.0, 0.0, 6.283, h_st)
+                        c.arc(ui.canvas.Pt { x: cx, y: cy }, 3.0, 0.0, 6.283, box_st)
+                    }
+                })
+                v.decorative()
+            }
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { button, .. } if button == .Left => .Send(.ViewportDown(ev.x, ev.y, ev.rect.w, ev.rect.h, ev.mods.shift))
+                    .Move => .Send(.ViewportMove(ev.x, ev.y, ev.rect.w, ev.rect.h))
+                    .Up { .. } | .Cancel => .Send(.ViewportUp)
+                    .Wheel { dy, .. } => .Send(.ViewportZoomDelta(dy))
+                    _ => .Pass
+                }
+            }
+            v.space()
+        }
+        v.on_input { move ev =>
+            match ev.kind {
+                .Wheel { dy, .. } => .Send(.ViewportZoomDelta(dy))
+                _ => .Pass
+            }
+        }
+
+        // Vampix-Style Compact Obsidian Transport Bar
+        v.row("vp_transport_bar", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, gap: 6.0, style: transport_st }) { mut v =>
+            v.text("vp_perf_txt", "${r_whole}.${r_frac}ms", muted_st)
+            let levels: [f32; 5] = if s.playing && !s.master_muted { s.live_meter } else { [0.06, 0.08, 0.07, 0.06, 0.05] }
+            serumui.components.equaliser(mut v, "vp_eq", levels, p)
+            studio_icon_btn(mut v, "tr_mute", .Speaker, s.master_muted, false, t, .ToggleMasterMute)
+            v.space()
+
+            studio_icon_btn(mut v, "tr_start", .JumpStart, false, false, t, .SeekTo(0u64))
+            studio_icon_btn(mut v, "tr_fback", .StepBack, false, false, t, .StepFrameBack)
+            v.row("tr_play_btn", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 }, align: .Center, justify: .Center, style: play_circle_st }) { mut v =>
+                draw_icon(mut v, "tr_play_ic", if s.playing { .Pause } else { .Play }, 14.0, ui.Color.from_rgb(0xffffffu32, 1.0))
+                v.decorative()
+            }
+            v.on_click(.TogglePlay)
+            studio_icon_btn(mut v, "tr_ffwd", .StepForward, false, false, t, .StepFrameForward)
+            studio_icon_btn(mut v, "tr_end", .JumpEnd, false, false, t, .SeekTo(dur_ms))
+
+            v.col("vp_scrub_wrap", ui.Box { w: .Fixed { pt: 160.0 }, h: .Hug }) { mut v =>
+                serumui.components.ruler(mut v, "vp_ruler", progress, 24u64, p)
+            }
+            v.space()
+
+            vampix_flat_btn(mut v, "vp_zm_out", "-", false, t, .ViewportZoomDelta(-1.0))
+            vampix_val_box(mut v, "vp_zm_val", "${zoom_pct}%", t, .ViewportZoomReset)
+            vampix_flat_btn(mut v, "vp_zm_in", "+", false, t, .ViewportZoomDelta(1.0))
+            vampix_flat_btn(mut v, "vp_zm_fit", "Fit", s.viewport_zoom > 0.98 && s.viewport_zoom < 1.02, t, .ViewportZoomReset)
+            vampix_vsep(mut v, "vp_tr_sep", 16.0, t)
+            vampix_seg_btn(mut v, "btn_props", "Properties", s.properties_open, t, .ToggleProperties)
+        }
+    }
+}

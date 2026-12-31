@@ -1,0 +1,22 @@
+/// Bloodshot Studio Desktop Application (SerumUI + pkg/ui).
+Package {
+    name: "bs_studio"
+    version: "0.1.0"
+    entry: "bs_studio.main"
+    deps: [
+        Dep { name: "bs_core", source: .Path { path: "../core" }, caps: [.Fs] }
+        Dep { name: "bs_media", source: .Path { path: "../media" }, caps: [.Fs], allow_ffi: true }
+        Dep { name: "bs_render", source: .Path { path: "../render" }, caps: [.Fs], allow_ffi: true }
+        Dep { name: "bs_ai", source: .Path { path: "../ai" }, caps: [.Fs, .Random] }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "ui.authority", source: .Blood }
+        Dep { name: "motion", source: .Blood }
+        Dep { name: "vampire_ui", source: .Path { path: "../vampire_ui" }, allow_ffi: true }
+        Dep {
+            name: "serumui"
+            source: .Git { url: "https://github.com/rishabhx29/serumui", branch: "main" }
+        }
+    ]
+}

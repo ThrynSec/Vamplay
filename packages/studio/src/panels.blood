@@ -1,0 +1,407 @@
+namespace bs_studio
+
+// Camtasia-Style Flush Left Tool Rail, Visual Tile-Grid Sub-Drawer, and Collapsible Right Properties Panel.
+
+priv fn draw_draggable_tile(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    preview_txt: str,
+    swatch_hex: u32,
+    t: StudioTheme,
+    payload: DragPayload
+) {
+    let tile_st = v.style(ui.Style {
+        bg: .Some(t.tile_bg)
+        hover_bg: .Some(t.tile_hover)
+        border: .Some(t.hairline)
+        border_w: 1.0
+        radius: 4.0
+        pad: ui.Insets.all(5.0)
+    })
+    let sw_st = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(swatch_hex, 0.88))
+        radius: 3.0
+        pad: ui.Insets.xy(4.0, 5.0)
+    })
+    let sw_txt = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)) })
+    let lbl_st = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_REGULAR), color: .Some(t.text_muted) })
+
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 60.0 }, align: .Center, gap: 4.0, style: tile_st }) { mut v =>
+        v.row("${key}_sw", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: sw_st }) { mut v =>
+            v.decorative()
+            v.text("${key}_pt", preview_txt, sw_txt)
+        }
+        v.text("${key}_lb", label, lbl_st)
+        v.decorative()
+    }
+    v.on_input { move ev =>
+        match ev.kind {
+            .Down { button, .. } if button == .Left => .Send(.StartPayloadDrag(payload, ev.rect.x + ev.x, ev.rect.y + ev.y))
+            .Move => .Send(.MovePayloadDrag(ev.rect.x + ev.x, ev.rect.y + ev.y))
+            .Up { .. } | .Cancel => .Send(.EndPayloadDrag(ev.rect.x + ev.x, ev.rect.y + ev.y))
+            _ => .Pass
+        }
+    }
+}
+
+priv fn draw_swatch_tile(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    preview_txt: str,
+    swatch_hex: u32,
+    t: StudioTheme,
+    move msg: Msg
+) {
+    let tile_st = v.style(ui.Style {
+        bg: .Some(t.tile_bg)
+        hover_bg: .Some(t.tile_hover)
+        border: .Some(t.hairline)
+        border_w: 1.0
+        radius: 4.0
+        pad: ui.Insets.all(5.0)
+    })
+    let sw_st = v.style(ui.Style {
+        bg: .Some(ui.Color.from_rgb(swatch_hex, 0.88))
+        radius: 3.0
+        pad: ui.Insets.xy(4.0, 5.0)
+    })
+    let sw_txt = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)) })
+    let lbl_st = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_REGULAR), color: .Some(t.text_muted) })
+
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 60.0 }, align: .Center, gap: 4.0, style: tile_st }) { mut v =>
+        v.row("${key}_sw", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, justify: .Center, style: sw_st }) { mut v =>
+            v.decorative()
+            v.text("${key}_pt", preview_txt, sw_txt)
+        }
+        v.text("${key}_lb", label, lbl_st)
+        v.decorative()
+    }
+    v.on_click(move msg)
+}
+
+/// Flush Left Tool Rail (`114pt`) + Visual Tile-Grid Drawer (`226pt`) matching Camtasia's left chrome.
+pub fn draw_left_panel(s: StudioState, mut v: ui.View<Msg>, p: serumui.Palette, t: StudioTheme) {
+    let rail_st = v.style(ui.Style { bg: .Some(t.rail_bg) })
+    let drawer_st = v.style(ui.Style { bg: .Some(t.drawer_bg), pad: ui.Insets.all(10.0) })
+    let sep_st = v.style(ui.Style { bg: .Some(t.hairline) })
+    let hdr_st = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let sub_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_REGULAR), color: .Some(t.text_muted) })
+    let active_bar_st = v.style(ui.Style { bg: .Some(t.accent) })
+    let sm_pri = serumui.components.ButtonSpec { kind: .Primary, size: .Sm, fill: true }
+    let sm_sec = serumui.components.ButtonSpec { kind: .Secondary, size: .Sm, fill: true }
+
+    v.row("left_zone", ui.Box { w: .Fixed { pt: 342.0 }, h: .Fill, gap: 0.0 }) { mut v =>
+        // Flush Vertical Tool Rail (Camtasia-style crisp vector icon + label rows)
+        v.col("tool_rail", ui.Box { w: .Fixed { pt: 118.0 }, h: .Fill, gap: 1.0, style: rail_st }) { mut v =>
+            let icons: [IconKind; 8] = [.MediaFilm, .RevLayout, .Callout, .Transition, .Behavior, .MagicFx, .Captions, .SmartFocus]
+            let labels: [str; 8] = ["Media", "Rev Layouts", "Annotations", "Transitions", "Behaviors", "Visual FX", "Captions", "SmartFocus"]
+            let active_idx = tab_to_index(s.active_tab)
+            for i in 0u64..8u64 {
+                let is_act = i == active_idx
+                let row_st = v.style(ui.Style {
+                    bg: .Some(if is_act { t.drawer_bg } else { t.rail_bg })
+                    pad: ui.Insets.xy(8.0, 8.0)
+                })
+                let ic_col = if is_act { t.accent } else { t.text_muted }
+                let tx_st = v.style(ui.Style { font: ui.Font.sized(11.5, if is_act { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }), color: .Some(if is_act { t.text } else { t.text_muted }) })
+                v.row("rail_${i}", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, align: .Center, gap: 8.0, style: row_st }) { mut v =>
+                    v.on_click(.SelectTab(i))
+                    if is_act {
+                        v.rect("rail_bar_${i}", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: 20.0 }, style: active_bar_st })
+                    } else {
+                        v.spacer("rail_sp_${i}", .Fixed { pt: 3.0 }, .Fixed { pt: 1.0 })
+                    }
+                    draw_icon(mut v, "ric_${i}", icons[i], 15.0, ic_col)
+                    v.text("rlb_${i}", labels[i], tx_st)
+                }
+            }
+            v.space()
+        }
+
+        // 1pt dark vertical hairline separator
+        v.rect("rail_sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: sep_st })
+
+        // Active Tool Sub-Drawer (Visual Preset Tile Grids)
+        v.col("tool_drawer", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: drawer_st }) { mut v =>
+            match s.active_tab {
+                .Media => {
+                    vampire_ui.menu_section(mut v, t.pal, "md_sec", "MEDIA BIN")
+                    v.text("md_sub", "Pure-Blood MP4 / MKV / Audio", sub_st)
+                    v.row("md_act_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        vampix_action_pill(mut v, "md_imp_file", "+ Import Media...", true, t, .ImportFileFromDisk)
+                        vampix_action_pill(mut v, "md_imp_rev", "+ Rev", false, t, .ImportDemoRevBundle)
+                    }
+                    vampix_hsep(mut v, "md_sep", t)
+                    v.scroll("media_bin_scroll", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }, |mut v| {
+                        if s.project.media_bin.is_empty() {
+                            let empty_st = v.style(ui.Style {
+                                bg: .Some(t.bar_bg)
+                                border: .Some(t.hairline)
+                                border_w: 1.0
+                                radius: 4.0
+                                pad: ui.Insets.all(10.0)
+                            })
+                            v.col("md_empty", ui.Box { w: .Fill, gap: 4.0, style: empty_st }) { mut v =>
+                                v.text("md_e1", "No media imported yet.", hdr_st)
+                                v.text("md_e2", "Click '+ Import Media...' or press Ctrl+I to add video or audio files.", sub_st)
+                            }
+                        } else {
+                            for i in 0u64..s.project.media_bin.len() {
+                                let a = s.project.media_bin[i]
+                                let tile_st = v.style(ui.Style {
+                                    bg: .Some(t.tile_bg)
+                                    hover_bg: .Some(t.tile_hover)
+                                    border: .Some(t.hairline)
+                                    border_w: 1.0
+                                    radius: 4.0
+                                    pad: ui.Insets.all(7.0)
+                                })
+                                let kind_lbl = match a.kind {
+                                    .Video => "VID ${a.width}x${a.height}"
+                                    .Audio => "AUD ${a.sample_rate}Hz"
+                                    .Image => "IMG"
+                                    .RevBundle => "REV"
+                                }
+                                v.col("asset_${i}", ui.Box { w: .Fill, gap: 4.0, style: tile_st }) { mut v =>
+                                    v.row("ahdr_${i}", ui.Box { w: .Fill, align: .Center, gap: 4.0 }) { mut v =>
+                                        v.text("an_${i}", a.name, hdr_st)
+                                        v.space()
+                                        studio_icon_btn(mut v, "del_a_${i}", .Trash, false, false, t, .DeleteMediaAsset(a.id))
+                                    }
+                                    v.text("ak_${i}", "${kind_lbl} · ${a.duration_ms}ms (Drag to timeline)", sub_st)
+                                    v.row("ab_${i}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                                        vampix_flat_btn(mut v, "add_tl_${i}", "+ Track", false, t, .AddAssetToTimeline(a.id))
+                                        vampix_flat_btn(mut v, "relink_${i}", "Relink", false, t, .RelinkAsset(a.id))
+                                    }
+                                }
+                                v.on_input { move ev =>
+                                    match ev.kind {
+                                        .Down { button, .. } if button == .Left => .Send(.StartPayloadDrag(.MediaAsset(a.id), ev.rect.x + ev.x, ev.rect.y + ev.y))
+                                        .Move => .Send(.MovePayloadDrag(ev.rect.x + ev.x, ev.rect.y + ev.y))
+                                        .Up { .. } | .Cancel => .Send(.EndPayloadDrag(ev.rect.x + ev.x, ev.rect.y + ev.y))
+                                        _ => .Pass
+                                    }
+                                }
+                            }
+                        }
+                    })
+                }
+                .RevLayouts => {
+                    v.text("rv_hdr", "Rev Quick Layouts", hdr_st)
+                    v.text("rv_sub", "Click to switch selected Rev clip", sub_st)
+                    v.row("rv_g1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_swatch_tile(mut v, "rv_pip", "PiP", "[  []]", 0xe63946u32, t, .SetRevLayout(.PictureInPicture))
+                        draw_swatch_tile(mut v, "rv_spl", "Split", "[ | ]", 0x3b82f6u32, t, .SetRevLayout(.BalancedSplit))
+                    }
+                    v.row("rv_g2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_swatch_tile(mut v, "rv_scr", "Screen", "[   ]", 0x475569u32, t, .SetRevLayout(.ScreenOnly))
+                        draw_swatch_tile(mut v, "rv_cam", "Camera", "( O )", 0x8b5cf6u32, t, .SetRevLayout(.CameraOnly))
+                    }
+                    v.row("rv_g3", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_swatch_tile(mut v, "rv_916", "9:16 Social", "| 9:16 |", 0x10b981u32, t, .SetRevLayout(.VerticalSocial9x16))
+                        draw_swatch_tile(mut v, "rv_rad", "Corners", "(  )", 0x64748bu32, t, .CycleRevRadius)
+                    }
+                    v.text("rv_bg_h", "Studio Backdrops", hdr_st)
+                    v.row("rv_b1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_swatch_tile(mut v, "bg_mid", "Midnight", "BG", 0x172554u32, t, .SetRevBg(.MidnightGradient))
+                        draw_swatch_tile(mut v, "bg_crm", "Crimson", "BG", 0x7f1d1du32, t, .SetRevBg(.CrimsonStudio))
+                    }
+                    v.row("rv_b2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_swatch_tile(mut v, "bg_grd", "Slate Grid", "BG", 0x1e293bu32, t, .SetRevBg(.SlateGrid))
+                        draw_swatch_tile(mut v, "bg_sun", "Sunset", "BG", 0x7c2d12u32, t, .SetRevBg(.WarmSunset))
+                    }
+                    v.text("rv_bnd_h", "M10 Rev Bundler", hdr_st)
+                    let scr_nm = if s.rev_screen_idx < s.project.media_bin.len() { s.project.media_bin[s.rev_screen_idx].name } else { "None" }
+                    let cam_nm = if s.rev_cam_idx < s.project.media_bin.len() { s.project.media_bin[s.rev_cam_idx].name } else { "None" }
+                    serumui.components.button(mut v, "rv_pick_s", "Screen: ${scr_nm}", sm_sec, p, .CycleRevScreenAsset)
+                    serumui.components.button(mut v, "rv_pick_c", "Webcam: ${cam_nm}", sm_sec, p, .CycleRevCamAsset)
+                    serumui.components.button(mut v, "rv_bundle", "+ Bundle Rev Clip", sm_pri, p, .BundleCustomRevClip)
+                }
+                .Annotations => {
+                    v.text("an_hdr", "Callouts & Annotations", hdr_st)
+                    v.text("an_sub", "Drag onto timeline track or click", sub_st)
+                    v.row("an_g1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "an_call", "Callout", "ABC", 0xe63946u32, t, .Annotation(.CalloutBox))
+                        draw_draggable_tile(mut v, "an_arr", "Arrow", "-->", 0xe0ae57u32, t, .Annotation(.Arrow))
+                    }
+                    v.row("an_g2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "an_txt", "Text", "ABC", 0x334155u32, t, .Annotation(.TextOverlay))
+                        draw_draggable_tile(mut v, "an_ell", "Ellipse", "( O )", 0x8b5cf6u32, t, .Annotation(.Ellipse))
+                    }
+                    v.row("an_g3", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "an_blr", "Gaussian Blur", "BLUR", 0x0ea5e9u32, t, .Annotation(.BlurBox))
+                        draw_draggable_tile(mut v, "an_pix", "Pixelate", "###", 0x14b8a6u32, t, .Annotation(.PixelateBox))
+                    }
+                    v.row("an_g4", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "an_hl", "Spotlight", "SPOT", 0xca8a04u32, t, .Annotation(.HighlightSpot))
+                        draw_draggable_tile(mut v, "an_rc", "Shape Box", "[  ]", 0x475569u32, t, .Annotation(.Rectangle))
+                    }
+                }
+                .Transitions => {
+                    v.text("tr_hdr", "Transitions", hdr_st)
+                    v.text("tr_sub", "Drag onto a clip's In/Out edge", sub_st)
+                    v.row("tr_g1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "tr_fade", "Fade", "FADE", 0x3b82f6u32, t, .Transition(.Fade))
+                        draw_draggable_tile(mut v, "tr_dis", "Dissolve", "DISS", 0x6366f1u32, t, .Transition(.Dissolve))
+                    }
+                    v.row("tr_g2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "tr_sl", "Slide Left", "<<", 0x0ea5e9u32, t, .Transition(.SlideLeft))
+                        draw_draggable_tile(mut v, "tr_sr", "Slide Right", ">>", 0x0ea5e9u32, t, .Transition(.SlideRight))
+                    }
+                    v.row("tr_g3", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "tr_wp", "Wipe", "WIPE", 0x14b8a6u32, t, .Transition(.WipeLeft))
+                        draw_draggable_tile(mut v, "tr_zm", "Zoom In", "ZOOM", 0xe63946u32, t, .Transition(.ZoomIn))
+                    }
+                }
+                .Behaviors => {
+                    v.text("bh_hdr", "Behaviors", hdr_st)
+                    v.text("bh_sub", "Drag onto any clip segment", sub_st)
+                    v.row("bh_g1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "bh_pop", "Pop In", "POP", 0xe63946u32, t, .Behavior(.PopIn))
+                        draw_draggable_tile(mut v, "bh_up", "Slide Up", "UP", 0x3b82f6u32, t, .Behavior(.SlideUp))
+                    }
+                    v.row("bh_g2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "bh_pls", "Pulse", "PULSE", 0x8b5cf6u32, t, .Behavior(.Pulse))
+                        draw_draggable_tile(mut v, "bh_drf", "Drift", "DRIFT", 0x10b981u32, t, .Behavior(.Drift))
+                    }
+                    draw_draggable_tile(mut v, "bh_fad", "Fade Reveal", "REVEAL", 0x475569u32, t, .Behavior(.FadeReveal))
+                }
+                .Effects => {
+                    v.text("ef_hdr", "Visual FX & LUTs", hdr_st)
+                    v.text("ef_sub", "Drag onto any clip segment", sub_st)
+                    v.row("ef_g1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "ef_agx", "AgX Filmic", "LUT", 0xe63946u32, t, .Effect(.ColorGrade, .AgxFilmic))
+                        draw_draggable_tile(mut v, "ef_wrm", "Warm Cinema", "LUT", 0xd97706u32, t, .Effect(.ColorGrade, .WarmCinema))
+                    }
+                    v.row("ef_g2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "ef_cl", "Cool Tech", "LUT", 0x0284c7u32, t, .Effect(.ColorGrade, .CoolTech))
+                        draw_draggable_tile(mut v, "ef_mn", "Mono Noir", "LUT", 0x334155u32, t, .Effect(.ColorGrade, .HighContrastMono))
+                    }
+                    v.row("ef_g3", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "ef_chr", "Chroma Key", "GREEN", 0x16a34au32, t, .Effect(.ChromaKey, .Identity))
+                        draw_draggable_tile(mut v, "ef_dev", "Device Frame", "FRAME", 0x475569u32, t, .Effect(.DeviceFrame, .Identity))
+                    }
+                    v.row("ef_g4", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                        draw_draggable_tile(mut v, "ef_vig", "Vignette", "VIG", 0x1e293bu32, t, .Effect(.Vignette, .Identity))
+                        draw_draggable_tile(mut v, "ef_crt", "CRT Retro", "CRT", 0x7c3aedu32, t, .Effect(.CrtRetro, .Identity))
+                    }
+                }
+                .Captions => {
+                    v.text("cp_hdr", "Dynamic Captions", hdr_st)
+                    v.text("cp_sub", "${s.project.captions.len()} cues · SRT / VTT", sub_st)
+                    serumui.components.button(mut v, "cp_add", "+ Add Caption Cue", sm_pri, p, .AddCaptionAtPlayhead)
+                    serumui.components.button(mut v, "cp_imp", "Import .SRT / .VTT...", sm_sec, p, .ImportSrtFromDisk)
+                    for i in 0u64..std.num.min(s.project.captions.len(), 5u64) {
+                        let c = s.project.captions[i]
+                        let tile_st = v.style(ui.Style { bg: .Some(t.tile_bg), radius: 5.0, pad: ui.Insets.all(6.0) })
+                        v.col("cap_${i}", ui.Box { w: .Fill, gap: 3.0, style: tile_st }) { mut v =>
+                            v.text("cpt_${i}", "${c.start_ms}ms - ${c.end_ms}ms", sub_st)
+                            v.text("cpx_${i}", c.text, hdr_st)
+                            serumui.components.button(mut v, "cp_del_${i}", "Remove", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .DeleteCaption(c.id))
+                        }
+                    }
+                }
+                .SmartFocus => {
+                    v.text("sf_hdr", "SmartFocus AI", hdr_st)
+                    v.text("sf_sub", "BloodSpark v0.1.2 Pure-Blood MLP auto-zoom & pan.", sub_st)
+                    serumui.components.badge(mut v, "sf_eng", "AVX2 SIMD · 0 heap allocs", .Ok, p)
+                    serumui.components.button(mut v, "sf_run", "Auto-Zoom Selected Clip", sm_pri, p, .RunSmartFocus)
+                }
+            }
+        }
+
+        // 1pt dark hairline separating drawer from main canvas
+        v.rect("drawer_sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: sep_st })
+    }
+}
+
+/// Collapsible Right Properties Drawer (Camtasia-style, toggled via `Properties` button).
+pub fn draw_inspector(s: StudioState, mut v: ui.View<Msg>, p: serumui.Palette, t: StudioTheme) {
+    if !s.properties_open { return }
+    let sep_st = v.style(ui.Style { bg: .Some(t.hairline) })
+    let panel_st = v.style(ui.Style { bg: .Some(t.panel_bg), pad: ui.Insets.all(10.0) })
+    let sec_st = v.style(ui.Style { bg: .Some(t.tile_bg), radius: 5.0, pad: ui.Insets.all(8.0) })
+    let hdr_st = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_REGULAR), color: .Some(t.text_muted) })
+    let sm_sec = serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }
+    let sm_pri = serumui.components.ButtonSpec { kind: .Primary, size: .Sm, fill: true }
+
+    v.row("inspector_wrap", ui.Box { w: .Fixed { pt: 262.0 }, h: .Fill, gap: 0.0 }) { mut v =>
+        v.rect("ins_sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: sep_st })
+        v.col("inspector_panel", ui.Box { w: .Fill, h: .Fill, gap: 8.0, style: panel_st }) { mut v =>
+            v.row("ins_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                v.text("ins_hdr", "Properties", hdr_st)
+                v.space()
+                serumui.components.button(mut v, "ins_close", "x", serumui.components.ButtonSpec { kind: .Ghost, size: .Sm }, p, .ToggleProperties)
+            }
+            match s.selected_clip() {
+                .Some(clip) => {
+                    serumui.components.badge(mut v, "ins_name", clip.name, .Accent, p)
+                    v.text("ins_time", "In: ${clip.start_ms}ms · Dur: ${clip.duration_ms}ms", muted_st)
+
+                    v.col("ins_tr", ui.Box { w: .Fill, gap: 6.0, style: sec_st }) { mut v =>
+                        v.text("tr_h", "Visual Properties", hdr_st)
+                        v.text("tr_v", "Pos (${clip.transform.x}, ${clip.transform.y}) · Scale ${clip.transform.scale_x}", muted_st)
+                        v.row("tr_x", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                            v.text("lx", "X", muted_st)
+                            serumui.components.button(mut v, "xm", "-20", sm_sec, p, .NudgePosX(-20))
+                            serumui.components.button(mut v, "xp", "+20", sm_sec, p, .NudgePosX(20))
+                            v.space()
+                            v.text("ly", "Y", muted_st)
+                            serumui.components.button(mut v, "ym", "-20", sm_sec, p, .NudgePosY(-20))
+                            serumui.components.button(mut v, "yp", "+20", sm_sec, p, .NudgePosY(20))
+                        }
+                        v.row("tr_s", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+                            v.text("ls", "Scale", muted_st)
+                            serumui.components.button(mut v, "sm", "-", sm_sec, p, .ScaleDelta(-10))
+                            serumui.components.button(mut v, "sp", "+", sm_sec, p, .ScaleDelta(10))
+                            v.space()
+                            v.text("lo", "Op", muted_st)
+                            serumui.components.button(mut v, "om", "-", sm_sec, p, .OpacityDelta(-10))
+                            serumui.components.button(mut v, "op", "+", sm_sec, p, .OpacityDelta(10))
+                        }
+                        serumui.components.button(mut v, "kf_add", "Add Keyframe (${clip.keyframes.len()})", sm_pri, p, .AddKeyframeAtPlayhead)
+                    }
+
+                    v.row("ins_bm", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                        v.text("bm_l", "Blend Mode:", muted_st)
+                        v.space()
+                        serumui.components.button(mut v, "bm_btn", bs_core.blend_mode_name(clip.blend_mode), sm_sec, p, .CycleBlendMode)
+                    }
+                    // M15: Parenting & Null Objects
+                    let par_lbl = match clip.parent_clip_id {
+                        .Some(pid) => "Clip #${pid}"
+                        .None => "None"
+                    }
+                    v.row("ins_par", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                        v.text("par_l", "Parent:", muted_st)
+                        v.space()
+                        serumui.components.button(mut v, "par_btn", par_lbl, sm_sec, p, .CycleClipParent)
+                    }
+                    serumui.components.button(mut v, "add_null", "+ Add Null Object", serumui.components.ButtonSpec { kind: .Secondary, size: .Sm, fill: true }, p, .AddNullObject)
+
+                    v.text("ef_st_h", "Effect Stack (${clip.effects.len()})", hdr_st)
+                    for i in 0u64..std.num.min(clip.effects.len(), 4u64) {
+                        let e = clip.effects[i]
+                        let lbl = match e.kind {
+                            .ColorGrade => "LUT: ${bs_core.lut_preset_name(e.lut)}"
+                            .DropShadow => "Drop Shadow"
+                            .Vignette => "Vignette"
+                            .CrtRetro => "CRT Retro"
+                            .Border => "Border"
+                            .RoundedCorners => "Rounded Corners"
+                            .DeviceFrame => "Device Frame"
+                            .ChromaKey => "Chroma Key"
+                        }
+                        serumui.components.switch_toggle(mut v, "ef_tg_${i}", lbl, e.enabled, p, .ToggleEffect(e.id))
+                    }
+                }
+                .None => {
+                    v.text("ins_none", "Select a clip on the timeline to inspect its properties.", muted_st)
+                }
+            }
+        }
+    }
+}

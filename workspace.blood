@@ -1,0 +1,10 @@
+Workspace {
+    members: [
+        "packages/core"
+        "packages/media"
+        "packages/render"
+        "packages/ai"
+        "packages/vampire_ui"
+        "packages/studio"
+    ]
+}

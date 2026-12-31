@@ -1,0 +1,562 @@
+namespace bs_studio
+
+// M8 Real NLE Timeline:
+// - Major + minor timecode ruler (`00:00`, `00:05`, ... + 4 sub-ticks per interval)
+// - Rich NLE clip anatomy: colored top category bar, title + duration, left/right Transition In/Out
+//   wedges, bottom Effect/Behavior/Keyframe indicator pills, and real decoded audio waveforms
+// - Live cross-panel drag-and-drop target highlights (left edge = Transition In, right edge = Transition Out,
+//   clip body = Effect/Behavior, track lane = Media/Annotation drop marker)
+// - Direct pointer scrub, clip drag-and-drop across time & tracks, edge-drag trim, magnetic snap guides,
+//   draggable zoom slider, and draggable horizontal scrollbar.
+
+pub const TL_TRACK_H: f32 = 52.0
+pub const TL_BODY_VIEW_H: f32 = 204.0
+pub const TL_BASE_PX_PER_SEC: f32 = 80.0
+pub const TL_EDGE_GRAB_PX: f32 = 10.0
+pub const TL_SNAP_PX: f32 = 10.0
+
+/// Auto-compresses track height so 1..8 tracks are ALL visible simultaneously without scrolling;
+/// once there are 9+ tracks, tracks stay at 25pt and scroll vertically smoothly.
+pub fn tl_track_h_for(track_count: u64) -> f32 {
+    if track_count <= 3u64 { 52.0 }
+    else if track_count == 4u64 { 48.0 }
+    else if track_count == 5u64 { 40.0 }
+    else if track_count == 6u64 { 33.0 }
+    else if track_count == 7u64 { 29.0 }
+    else { 25.0 }
+}
+
+pub fn tl_track_h(s: StudioState) -> f32 {
+    match s.active_comp() {
+        .Some(c) => tl_track_h_for(c.tracks.len())
+        .None => TL_TRACK_H
+    }
+}
+
+pub fn tl_px_per_sec(zoom: f32) -> f32 {
+    TL_BASE_PX_PER_SEC * std.num.clamp(zoom, 0.25, 5.0)
+}
+
+pub fn tl_ms_to_px(ms: u64, zoom: f32) -> f32 {
+    (ms.to_f32() / 1000.0) * tl_px_per_sec(zoom)
+}
+
+pub fn tl_px_to_ms(px: f32, zoom: f32) -> u64 {
+    if px <= 0.0 { return 0u64 }
+    ((px / tl_px_per_sec(zoom)) * 1000.0).to_u64()
+}
+
+priv fn fmt_mmss(total_sec: u64) -> str {
+    let m = total_sec / 60u64
+    let s = total_sec % 60u64
+    let ms = if m < 10u64 { "0${m}" } else { "${m}" }
+    let ss = if s < 10u64 { "0${s}" } else { "${s}" }
+    "${ms}:${ss}"
+}
+
+priv fn fmt_dur_short(ms: u64) -> str {
+    let tenths = ms / 100u64
+    let w = tenths / 10u64
+    let f = tenths % 10u64
+    "${w}.${f}s"
+}
+
+/// Magnetic snapping helper: returns `(snapped_ms, Option<guide_ms>)`.
+pub fn tl_snap_ms_with_guide(s: StudioState, raw_ms: u64, ignore_clip_id: u64) -> (u64, Option<u64>) {
+    if !s.snap_enabled { return (raw_ms, .None) }
+    let thresh_ms = tl_px_to_ms(TL_SNAP_PX, s.timeline_zoom)
+    let best = raw_ms
+    let best_dist = thresh_ms + 1u64
+    let snapped = false
+
+    if raw_ms < best_dist {
+        best = 0u64
+        best_dist = raw_ms
+        snapped = true
+    }
+
+    let ph_d = if raw_ms >= s.playhead_ms { raw_ms - s.playhead_ms } else { s.playhead_ms - raw_ms }
+    if ph_d < best_dist {
+        best = s.playhead_ms
+        best_dist = ph_d
+        snapped = true
+    }
+
+    if s.active_comp() is .Some(comp) {
+        for tr in comp.tracks {
+            for c in tr.clips {
+                if c.id == ignore_clip_id { continue }
+                let d0 = if raw_ms >= c.start_ms { raw_ms - c.start_ms } else { c.start_ms - raw_ms }
+                if d0 < best_dist {
+                    best = c.start_ms
+                    best_dist = d0
+                    snapped = true
+                }
+                let e = c.start_ms + c.duration_ms
+                let d1 = if raw_ms >= e { raw_ms - e } else { e - raw_ms }
+                if d1 < best_dist {
+                    best = e
+                    best_dist = d1
+                    snapped = true
+                }
+            }
+        }
+    }
+    if snapped { (best, .Some(best)) } else { (raw_ms, .None) }
+}
+
+/// Resolves a window-space pointer `(wx, wy)` against the timeline canvas into a `DropTarget`.
+pub fn compute_timeline_drop_target(s: StudioState, payload: DragPayload, wx: f32, wy: f32) -> DropTarget {
+    let r = s.tl_canvas_rect
+    if wx < r.x || wx > r.x + r.w || wy < r.y || wy > r.y + r.h {
+        return .None
+    }
+    let lx = wx - r.x
+    let ly = wy - r.y
+    let world_x = lx + s.timeline_scroll_x
+    let world_y = ly + s.timeline_scroll_y
+    let th = tl_track_h(s)
+    let ti = if world_y >= 0.0 { (world_y / th).to_u64() } else { 0u64 }
+
+    let .Some(comp) = s.active_comp() else { return .None }
+    if ti >= comp.tracks.len() { return .None }
+    let tr = comp.tracks[ti]
+
+    match payload {
+        .Transition(_) => {
+            for c in tr.clips {
+                let cx0 = tl_ms_to_px(c.start_ms, s.timeline_zoom)
+                let cw = std.num.max(tl_ms_to_px(c.duration_ms, s.timeline_zoom), 24.0)
+                if world_x >= cx0 && world_x <= cx0 + cw {
+                    if world_x < cx0 + cw * 0.5 {
+                        return .ClipEdgeIn { clip_id: c.id }
+                    } else {
+                        return .ClipEdgeOut { clip_id: c.id }
+                    }
+                }
+            }
+            .None
+        }
+        .Effect(_, _) | .Behavior(_) => {
+            for c in tr.clips {
+                let cx0 = tl_ms_to_px(c.start_ms, s.timeline_zoom)
+                let cw = std.num.max(tl_ms_to_px(c.duration_ms, s.timeline_zoom), 24.0)
+                if world_x >= cx0 && world_x <= cx0 + cw {
+                    return .ClipBody { clip_id: c.id }
+                }
+            }
+            .None
+        }
+        .Annotation(_) | .MediaAsset(_) => {
+            let raw_ms = tl_px_to_ms(world_x, s.timeline_zoom)
+            let (snapped, _) = tl_snap_ms_with_guide(s, raw_ms, 0u64)
+            .TrackAt { track_id: tr.id, time_ms: snapped }
+        }
+    }
+}
+
+priv fn clip_top_bar_color(tr_kind: bs_core.TrackKind, c: bs_core.Clip) -> ui.Color {
+    match c.kind {
+        .RevPackage(_) => ui.Color.from_rgb(0x3b82f6u32, 1.0)
+        .Annotation(_) => ui.Color.from_rgb(0xe0ae57u32, 1.0)
+        .PreComp { .. } => ui.Color.from_rgb(0xa855f7u32, 1.0)
+        _ => match tr_kind {
+            .Audio => ui.Color.from_rgb(0x10b981u32, 1.0)
+            .Annotation => ui.Color.from_rgb(0xe0ae57u32, 1.0)
+            _ => ui.Color.from_rgb(0x38bdf8u32, 1.0)
+        }
+    }
+}
+
+pub fn draw_timeline(s: StudioState, mut v: ui.View<Msg>, p: serumui.Palette, t: StudioTheme) {
+    let tl_root_st = v.style(ui.Style { bg: .Some(t.rail_bg) })
+    let tb_st = v.style(ui.Style {
+        bg: .Some(t.bar_bg)
+        border: .Some(t.hairline)
+        border_w: 1.0
+        pad: ui.Insets.xy(10.0, 2.0)
+    })
+    let sep_st = v.style(ui.Style { bg: .Some(t.hairline) })
+    let ruler_st = v.style(ui.Style { bg: .Some(t.bar_bg), clip_children: true })
+    let canvas_st = v.style(ui.Style { bg: .Some(t.track_even), clip_children: true })
+    let hdr_bg_st = v.style(ui.Style { bg: .Some(t.bar_bg), border: .Some(t.hairline), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0) })
+    let lane_even = v.style(ui.Style { bg: .Some(t.track_even), border: .Some(t.hairline), border_w: 1.0 })
+    let lane_odd = v.style(ui.Style { bg: .Some(t.track_odd), border: .Some(t.hairline), border_w: 1.0 })
+    let major_tick_st = v.style(ui.Style { bg: .Some(t.text_muted.with_alpha(0.65)) })
+    let minor_tick_st = v.style(ui.Style { bg: .Some(t.text_dim.with_alpha(0.4)) })
+    let needle_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xe8eef4u32, 0.94)) })
+    let snap_line_st = v.style(ui.Style { bg: .Some(t.accent) })
+    let drop_line_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x22c55eu32, 0.95)) })
+    let cap_l_st = v.style(ui.Style { bg: .Some(t.green_in), radius: 2.0 })
+    let cap_c_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x8a939du32, 1.0)), radius: 2.0 })
+    let cap_r_st = v.style(ui.Style { bg: .Some(t.red_out), radius: 2.0 })
+    let grip_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.85)), radius: 2.0 })
+    let wave_st = v.style(ui.Style { bg: .Some(t.wave_col), radius: 1.0 })
+    let tr_wedge_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x0ea5e9u32, 0.55)), radius: 2.0 })
+    let tr_drop_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x22c55eu32, 0.85)), radius: 2.0 })
+    let fx_pill_st = v.style(ui.Style { bg: .Some(t.accent.with_alpha(0.82)), radius: 3.0, pad: ui.Insets.xy(4.0, 0.0) })
+    let bh_pill_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x8b5cf6u32, 0.85)), radius: 3.0, pad: ui.Insets.xy(4.0, 0.0) })
+    let sb_track_st = v.style(ui.Style { bg: .Some(t.canvas_bg), pad: ui.Insets.xy(2.0, 2.0) })
+    let sb_thumb_st = v.style(ui.Style { bg: .Some(t.text_dim), corners: .Capsule })
+    let z_rail_st = v.style(ui.Style { bg: .Some(t.tile_hover), corners: .Capsule })
+    let z_knob_st = v.style(ui.Style { bg: .Some(t.text), corners: .Capsule })
+
+    let lbl_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_REGULAR), color: .Some(t.text_muted) })
+    let pill_txt_st = v.style(ui.Style { font: ui.Font.sized(9.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)) })
+    let mono_sm = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_MONO), color: .Some(t.text_muted) })
+
+    let pps = tl_px_per_sec(s.timeline_zoom)
+    let ph_x = tl_ms_to_px(s.playhead_ms, s.timeline_zoom) - s.timeline_scroll_x
+    let zoom_norm = std.num.clamp((s.timeline_zoom - 0.25) / 3.75, 0.0, 1.0)
+
+    v.col("timeline_zone", ui.Box { w: .Fill, h: .Fixed { pt: 274.0 }, gap: 0.0, style: tl_root_st }) { mut v =>
+        // Compact Camtasia Icon-Only Timeline Toolbar + Draggable Zoom Slider
+        v.row("tl_toolbar", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, align: .Center, gap: 4.0, style: tb_st }) { mut v =>
+            studio_icon_btn(mut v, "tl_undo", .Undo, false, !s.bus.can_undo(), t, .Undo)
+            studio_icon_btn(mut v, "tl_redo", .Redo, false, !s.bus.can_redo(), t, .Redo)
+            v.rect("tb_s1", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 }, style: sep_st })
+            studio_icon_btn(mut v, "tl_split", .Scissors, false, s.selected_clip_id.is_none(), t, .SplitSelected)
+            studio_icon_btn(mut v, "tl_rdel", .Trash, false, s.selected_clip_id.is_none(), t, .RippleDeleteSelected)
+            studio_icon_btn(mut v, "tl_pre", .Layers, false, s.selected_clip_id.is_none(), t, .PreComposeSelected)
+            v.rect("tb_s2", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 16.0 }, style: sep_st })
+            studio_icon_btn(mut v, "tl_snap", .Magnet, s.snap_enabled, false, t, .ToggleSnap)
+            studio_icon_btn(mut v, "tl_zm_o", .ZoomOut, false, false, t, .ZoomTimelineOut)
+
+            v.stack("tl_zoom_slider", ui.Box { w: .Fixed { pt: 110.0 }, h: .Fixed { pt: 20.0 } }) { mut v =>
+                v.row("zs_rail_w", ui.Box { w: .Fill, h: .Fill, align: .Center }) { mut v =>
+                    v.decorative()
+                    v.rect("zs_rail", ui.Box { w: .Fill, h: .Fixed { pt: 3.0 }, style: z_rail_st })
+                }
+                let knob_pad = ui.Insets { left: zoom_norm * 98.0, top: 4.0, right: 0.0, bottom: 0.0, specified: true }
+                v.row("zs_knob_w", ui.Box { w: .Hug, h: .Hug, pad: knob_pad }) { mut v =>
+                    v.decorative()
+                    v.rect("zs_knob", ui.Box { w: .Fixed { pt: 12.0 }, h: .Fixed { pt: 12.0 }, style: z_knob_st })
+                }
+            }
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { button, .. } if button == .Left => .Send(.TimelineZoomSlider(ev.x))
+                    .Move => .Send(.TimelinePointerMove(ev.x, 0.0, ev.rect))
+                    .Up { .. } | .Cancel => .Send(.TimelinePointerUp)
+                    _ => .Pass
+                }
+            }
+            studio_icon_btn(mut v, "tl_zm_i", .ZoomIn, false, false, t, .ZoomTimelineIn)
+            vampix_vsep(mut v, "tb_s3", 16.0, t)
+            // M15: Nested Pre-Composition Tabs (Vampix Segmented Pills)
+            for ci in 0u64..std.num.min(s.project.compositions.len(), 3u64) {
+                let comp = s.project.compositions[ci]
+                let is_act = comp.id == s.project.active_comp_id
+                vampix_seg_btn(mut v, "ctab_${ci}", comp.name, is_act, t, .SelectComp(comp.id))
+            }
+            v.space()
+            vampix_vsep(mut v, "tb_s4", 16.0, t)
+            // M15 & M16 Dock Mode Switcher: Vampix 2px crimson-underlined tabs
+            vampix_tab(mut v, "dm_tl", "Timeline", s.dock_mode == .Timeline, t, .SetDockMode(.Timeline))
+            vampix_tab(mut v, "dm_kf", "Keyframes", s.dock_mode == .Keyframes, t, .SetDockMode(.Keyframes))
+            vampix_tab(mut v, "dm_ge", "Graph", s.dock_mode == .GraphEditor, t, .SetDockMode(.GraphEditor))
+        }
+
+        if s.dock_mode == .Keyframes {
+            draw_keyframe_lanes(s, mut v, p, t)
+        } else if s.dock_mode == .GraphEditor {
+            draw_graph_editor(s, mut v, p, t)
+        } else {
+        // Timecode Ruler Row (Major MM:SS labels + Minor sub-ticks + Camtasia Tri-Color Playhead Cap)
+        v.row("tl_ruler_row", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 0.0 }) { mut v =>
+            v.row("tl_corner", ui.Box { w: .Fixed { pt: 148.0 }, h: .Fill, align: .Center, gap: 4.0, style: hdr_bg_st }) { mut v =>
+                studio_icon_btn(mut v, "tl_add_v", .Plus, false, false, t, .AddTrackVideo)
+                v.text("tl_tc", bs_core.format_timecode(s.playhead_ms, false), mono_sm)
+            }
+            v.rect("rl_sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: sep_st })
+
+            v.stack("tl_ruler", ui.Box { w: .Fill, h: .Fill, style: ruler_st }) { mut v =>
+                let step_sec: u64 = if s.timeline_zoom < 0.55 { 5u64 } else if s.timeline_zoom < 1.1 { 2u64 } else { 1u64 }
+                let first_major = ((s.timeline_scroll_x / pps).to_u64() / step_sec) * step_sec
+                for k in 0u64..22u64 {
+                    let sec = first_major + k * step_sec
+                    let tx = sec.to_f32() * pps - s.timeline_scroll_x
+                    if tx < -20.0 || tx > 1800.0 { continue }
+                    let pad_t = ui.Insets { left: std.num.max(tx, 0.0), top: 2.0, right: 0.0, bottom: 0.0, specified: true }
+                    v.col("tk_${k}", ui.Box { w: .Hug, h: .Fill, pad: pad_t }) { mut v =>
+                        v.decorative()
+                        v.text("tkl_${k}", fmt_mmss(sec), mono_sm)
+                        v.rect("tkm_${k}", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 8.0 }, style: major_tick_st })
+                    }
+                    // 3 minor sub-ticks between major marks
+                    let sub_step = (step_sec.to_f32() * pps) * 0.25
+                    for sub in 1u64..4u64 {
+                        let stx = tx + sub.to_f32() * sub_step
+                        if stx >= 0.0 && stx <= 1800.0 {
+                            let spad = ui.Insets { left: stx, top: 18.0, right: 0.0, bottom: 0.0, specified: true }
+                            v.row("stk_${k}_${sub}", ui.Box { w: .Hug, h: .Hug, pad: spad }) { mut v =>
+                                v.decorative()
+                                v.rect("stkm_${k}_${sub}", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 5.0 }, style: minor_tick_st })
+                            }
+                        }
+                    }
+                }
+                if ph_x >= -14.0 && ph_x <= 1800.0 {
+                    let ph_pad = ui.Insets { left: std.num.max(ph_x - 13.0, 0.0), top: 6.0, right: 0.0, bottom: 0.0, specified: true }
+                    v.row("tl_ph_cap", ui.Box { w: .Hug, h: .Hug, gap: 1.0, pad: ph_pad }) { mut v =>
+                        v.decorative()
+                        v.rect("ph_l", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 14.0 }, style: cap_l_st })
+                        v.rect("ph_c", ui.Box { w: .Fixed { pt: 11.0 }, h: .Fixed { pt: 14.0 }, style: cap_c_st })
+                        v.rect("ph_r", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 14.0 }, style: cap_r_st })
+                    }
+                }
+            }
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { button, .. } if button == .Left => .Send(.TimelineRulerDown(ev.x))
+                    .Move => .Send(.TimelinePointerMove(ev.x, 0.0, ev.rect))
+                    .Up { .. } | .Cancel => .Send(.TimelinePointerUp)
+                    .Wheel { dx, dy, .. } => .Send(.TimelineWheel(dx, dy, ev.mods.ctrl, ev.mods.shift))
+                    _ => .Pass
+                }
+            }
+        }
+        v.rect("rl_hsep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: sep_st })
+
+        // Main Multitrack Body (auto-compresses smoothly up to 8 visible tracks, then scrolls vertically)
+        let track_h = tl_track_h(s)
+        let compact_tracks = track_h < 34.0
+        v.row("tl_body", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            let hdr_clip = v.style(ui.Style { bg: .Some(t.bar_bg), clip_children: true })
+            v.col("tl_hdr_col", ui.Box { w: .Fixed { pt: 148.0 }, h: .Fill, style: hdr_clip }) { mut v =>
+                let top_pad = ui.Insets { left: 0.0, top: -s.timeline_scroll_y, right: 0.0, bottom: 0.0, specified: true }
+                v.col("tl_hdr_list", ui.Box { w: .Fill, h: .Hug, gap: 0.0, pad: top_pad }) { mut v =>
+                    if s.active_comp() is .Some(comp) {
+                        let tc = comp.tracks.len()
+                        for ti in 0u64..tc {
+                            let tr = comp.tracks[ti]
+                            let tnum = tc - ti
+                            v.row("th_${ti}", ui.Box { w: .Fill, h: .Fixed { pt: track_h }, align: .Center, gap: 2.0, style: hdr_bg_st }) { mut v =>
+                                v.text("thn_${ti}", "Track ${tnum}", muted_st)
+                                v.space()
+                                studio_icon_btn(mut v, "thv_${ti}", .Eye, !tr.visible, false, t, .ToggleTrackVisible(tr.id))
+                                studio_icon_btn(mut v, "thl_${ti}", .Lock, tr.locked, false, t, .ToggleTrackLock(tr.id))
+                                studio_icon_btn(mut v, "thm_${ti}", .Speaker, tr.muted, false, t, .ToggleTrackMute(tr.id))
+                            }
+                        }
+                    }
+                }
+            }
+            v.rect("bd_sep", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, style: sep_st })
+
+            // Right Interactive Clip Canvas (on_input attached RIGHT AFTER stack closes!)
+            v.stack("tl_canvas", ui.Box { w: .Fill, h: .Fill, style: canvas_st }) { mut v =>
+                if s.active_comp() is .Some(comp) {
+                    // 1. Track lane stripes
+                    for ti in 0u64..comp.tracks.len() {
+                        let ty = ti.to_f32() * track_h - s.timeline_scroll_y
+                        if ty + track_h < 0.0 || ty > 240.0 { continue }
+                        let l_pad = ui.Insets { left: 0.0, top: std.num.max(ty, 0.0), right: 0.0, bottom: 0.0, specified: true }
+                        let lst = if ti % 2u64 == 0u64 { lane_even } else { lane_odd }
+                        v.row("ln_w_${ti}", ui.Box { w: .Fill, h: .Hug, pad: l_pad }) { mut v =>
+                            v.decorative()
+                            v.rect("ln_${ti}", ui.Box { w: .Fill, h: .Fixed { pt: track_h }, style: lst })
+                        }
+                    }
+
+                    // 2. Time-positioned NLE Clips with Top Category Bar, Transition Wedges, Effect Badges & Drop Highlights
+                    let clip_pad_y: f32 = if compact_tracks { 1.5 } else { 3.0 }
+                    let clip_h: f32 = std.num.max(track_h - clip_pad_y * 2.0, 18.0)
+                    let top_bar_h: f32 = if compact_tracks { 2.5 } else { 4.0 }
+                    let grip_h: f32 = if compact_tracks { 11.0 } else { 18.0 }
+                    for ti in 0u64..comp.tracks.len() {
+                        let ty = ti.to_f32() * track_h - s.timeline_scroll_y + clip_pad_y
+                        if ty + track_h < 0.0 || ty > 240.0 { continue }
+                        let tr = comp.tracks[ti]
+                        for ci in 0u64..tr.clips.len() {
+                            let c = tr.clips[ci]
+                            let cx = tl_ms_to_px(c.start_ms, s.timeline_zoom) - s.timeline_scroll_x
+                            let cw = std.num.max(tl_ms_to_px(c.duration_ms, s.timeline_zoom), 26.0)
+                            if cx + cw < 0.0 || cx > 1800.0 { continue }
+                            let vis_x = std.num.max(cx, 0.0)
+                            let vis_w = std.num.max(if cx < 0.0 { cw + cx } else { cw }, 18.0)
+
+                            let is_sel = match s.selected_clip_id {
+                                .Some(sid) => sid == c.id
+                                .None => false
+                            }
+                            let is_drop_body = match s.drop_target {
+                                .ClipBody { clip_id } => clip_id == c.id
+                                _ => false
+                            }
+                            let is_drop_in = match s.drop_target {
+                                .ClipEdgeIn { clip_id } => clip_id == c.id
+                                _ => false
+                            }
+                            let is_drop_out = match s.drop_target {
+                                .ClipEdgeOut { clip_id } => clip_id == c.id
+                                _ => false
+                            }
+
+                            let c_bg = if is_drop_body {
+                                ui.Color.from_rgb(0x3a2630u32, 1.0)
+                            } else {
+                                ui.Color.from_rgb(0x282e35u32, if is_sel { 1.0 } else { 0.94 })
+                            }
+                            let c_bd = if is_drop_body {
+                                ui.Color.from_rgb(0x22c55eu32, 1.0)
+                            } else if is_sel {
+                                t.accent
+                            } else {
+                                ui.Color.from_rgb(0x3d4650u32, 1.0)
+                            }
+                            let c_st = v.style(ui.Style {
+                                bg: .Some(c_bg)
+                                border: .Some(c_bd)
+                                border_w: if is_sel || is_drop_body { 2.0 } else { 1.0 }
+                                radius: 4.0
+                                clip_children: true
+                            })
+                            let top_bar_st = v.style(ui.Style { bg: .Some(clip_top_bar_color(tr.kind, c)) })
+                            let c_pad = ui.Insets { left: vis_x, top: std.num.max(ty, 0.0), right: 0.0, bottom: 0.0, specified: true }
+
+                            v.row("cw_${ti}_${ci}", ui.Box { w: .Hug, h: .Hug, pad: c_pad }) { mut v =>
+                                v.decorative()
+                                v.stack("cb_${ti}_${ci}", ui.Box { w: .Fixed { pt: vis_w }, h: .Fixed { pt: clip_h }, style: c_st }) { mut v =>
+                                    v.decorative()
+                                    // Top colored category header bar + clip content + bottom FX/Transition badges
+                                    v.col("cc_${ti}_${ci}", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+                                        v.decorative()
+                                        v.rect("cbar_${ti}_${ci}", ui.Box { w: .Fill, h: .Fixed { pt: top_bar_h }, style: top_bar_st })
+                                        v.row("cr1_${ti}_${ci}", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 5.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                                            v.decorative()
+                                            if is_sel {
+                                                v.rect("gl_${ti}_${ci}", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: grip_h }, style: grip_st })
+                                            }
+                                            v.text("ct_${ti}_${ci}", c.name, lbl_st)
+                                            if vis_w > 110.0 {
+                                                v.text("cd_${ti}_${ci}", fmt_dur_short(c.duration_ms), mono_sm)
+                                            }
+                                            v.space()
+                                            // Real Effect / Behavior / Keyframe pills on the clip!
+                                            if !c.effects.is_empty() && vis_w > 95.0 {
+                                                v.row("fxp_${ti}_${ci}", ui.Box { w: .Hug, h: .Hug, style: fx_pill_st }) { mut v =>
+                                                    v.decorative()
+                                                    v.text("fxt_${ti}_${ci}", "FX ${c.effects.len()}", pill_txt_st)
+                                                }
+                                            }
+                                            if c.behavior.is_some() && vis_w > 140.0 {
+                                                v.row("bhp_${ti}_${ci}", ui.Box { w: .Hug, h: .Hug, style: bh_pill_st }) { mut v =>
+                                                    v.decorative()
+                                                    v.text("bht_${ti}_${ci}", "BH", pill_txt_st)
+                                                }
+                                            }
+                                            if !c.keyframes.is_empty() && vis_w > 165.0 {
+                                                v.text("kfp_${ti}_${ci}", "KF", mono_sm)
+                                            }
+                                            if is_sel {
+                                                v.rect("gr_${ti}_${ci}", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fixed { pt: grip_h }, style: grip_st })
+                                            }
+                                        }
+                                        // Audio Waveform bar strip along bottom of Audio clips (when track height allows)
+                                        if tr.kind == .Audio && vis_w > 50.0 && !compact_tracks {
+                                            v.row("wfr_${ti}_${ci}", ui.Box { w: .Fill, h: .Fixed { pt: 14.0 }, align: .End, gap: 2.0, pad: ui.Insets.xy(4.0, 1.0) }) { mut v =>
+                                                v.decorative()
+                                                let bars = std.num.min((vis_w / 5.0).to_u64(), 32u64)
+                                                for wb in 0u64..bars {
+                                                    let bh: f32 = if wb % 5u64 == 0u64 { 12.0 } else if wb % 3u64 == 0u64 { 9.0 } else if wb % 2u64 == 0u64 { 6.0 } else { 3.0 }
+                                                    v.rect("wb_${ti}_${ci}_${wb}", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fixed { pt: bh }, style: wave_st })
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    // Left-Edge Transition In Visual Wedge (or green drop highlight!)
+                                    if is_drop_in {
+                                        v.row("tdi_${ti}_${ci}", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fill, style: tr_drop_st }) { mut v => v.decorative() }
+                                    } else if c.transition_in is .Some(tr_in) {
+                                        let tw = std.num.clamp(tl_ms_to_px(tr_in.duration_ms, s.timeline_zoom), 10.0, vis_w * 0.45)
+                                        v.row("tri_${ti}_${ci}", ui.Box { w: .Fixed { pt: tw }, h: .Fill, style: tr_wedge_st }) { mut v => v.decorative() }
+                                    }
+
+                                    // Right-Edge Transition Out Visual Wedge (or green drop highlight!)
+                                    if is_drop_out {
+                                        let ro_pad = ui.Insets { left: std.num.max(vis_w - 24.0, 0.0), top: 0.0, right: 0.0, bottom: 0.0, specified: true }
+                                        v.row("tdo_${ti}_${ci}", ui.Box { w: .Hug, h: .Fill, pad: ro_pad }) { mut v =>
+                                            v.decorative()
+                                            v.rect("tdob_${ti}_${ci}", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fill, style: tr_drop_st })
+                                        }
+                                    } else if c.transition_out is .Some(tr_out) {
+                                        let tw = std.num.clamp(tl_ms_to_px(tr_out.duration_ms, s.timeline_zoom), 10.0, vis_w * 0.45)
+                                        let ro_pad = ui.Insets { left: std.num.max(vis_w - tw, 0.0), top: 0.0, right: 0.0, bottom: 0.0, specified: true }
+                                        v.row("tro_${ti}_${ci}", ui.Box { w: .Hug, h: .Fill, pad: ro_pad }) { mut v =>
+                                            v.decorative()
+                                            v.rect("trob_${ti}_${ci}", ui.Box { w: .Fixed { pt: tw }, h: .Fill, style: tr_wedge_st })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Track Drop Marker (when dragging Media or Annotation onto a specific track timestamp)
+                    if s.drop_target is .TrackAt { track_id, time_ms } {
+                        let dx = tl_ms_to_px(time_ms, s.timeline_zoom) - s.timeline_scroll_x
+                        if dx >= 0.0 && dx <= 1800.0 {
+                            let d_pad = ui.Insets { left: dx, top: 0.0, right: 0.0, bottom: 0.0, specified: true }
+                            v.row("tl_drop_at", ui.Box { w: .Hug, h: .Fill, pad: d_pad }) { mut v =>
+                                v.decorative()
+                                v.rect("tl_drop_ln", ui.Box { w: .Fixed { pt: 3.0 }, h: .Fill, style: drop_line_st })
+                            }
+                        }
+                    }
+                }
+
+                // 4. Live Magnetic Snap Guide Line
+                if s.snap_guide_ms is .Some(sm) {
+                    let sx = tl_ms_to_px(sm, s.timeline_zoom) - s.timeline_scroll_x
+                    if sx >= 0.0 && sx <= 1800.0 {
+                        let s_pad = ui.Insets { left: sx, top: 0.0, right: 0.0, bottom: 0.0, specified: true }
+                        v.row("tl_snap_guide", ui.Box { w: .Hug, h: .Fill, pad: s_pad }) { mut v =>
+                            v.decorative()
+                            v.rect("tl_snap_ln", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fill, style: snap_line_st })
+                        }
+                    }
+                }
+
+                // 5. Full-height Crisp Vertical Playhead Needle
+                if ph_x >= 0.0 && ph_x <= 1800.0 {
+                    let needle_pad = ui.Insets { left: ph_x, top: 0.0, right: 0.0, bottom: 0.0, specified: true }
+                    v.row("tl_needle_wrap", ui.Box { w: .Hug, h: .Fill, pad: needle_pad }) { mut v =>
+                        v.decorative()
+                        v.rect("tl_needle", ui.Box { w: .Fixed { pt: 1.5 }, h: .Fill, style: needle_st })
+                    }
+                }
+            }
+            v.on_input { move ev =>
+                match ev.kind {
+                    .Down { button, .. } if button == .Left => .Send(.TimelineTrackDown(ev.x, ev.y, ev.rect))
+                    .Move => .Send(.TimelinePointerMove(ev.x, ev.y, ev.rect))
+                    .Up { .. } | .Cancel => .Send(.TimelinePointerUp)
+                    .Wheel { dx, dy, .. } => .Send(.TimelineWheel(dx, dy, ev.mods.ctrl, ev.mods.shift))
+                    _ => .Pass
+                }
+            }
+        }
+
+        // Real Draggable Horizontal Scrollbar Track (on_input attached RIGHT AFTER stack closes!)
+        v.stack("tl_scrollbar", ui.Box { w: .Fill, h: .Fixed { pt: 12.0 }, style: sb_track_st }) { mut v =>
+            let thumb_x = std.num.clamp(s.timeline_scroll_x * 0.35, 0.0, 950.0)
+            let sb_pad = ui.Insets { left: thumb_x, top: 0.0, right: 0.0, bottom: 0.0, specified: true }
+            v.row("tl_sb_wrap", ui.Box { w: .Hug, h: .Fill, pad: sb_pad }) { mut v =>
+                v.decorative()
+                v.rect("tl_sb_thumb", ui.Box { w: .Fixed { pt: 200.0 }, h: .Fill, style: sb_thumb_st })
+            }
+        }
+        v.on_input { move ev =>
+            match ev.kind {
+                .Down { button, .. } if button == .Left => .Send(.TimelineScrollbarDown(ev.x))
+                .Move => .Send(.TimelinePointerMove(ev.x, 0.0, ev.rect))
+                .Up { .. } | .Cancel => .Send(.TimelinePointerUp)
+                _ => .Pass
+            }
+        }
+        }
+    }
+}

@@ -1,0 +1,440 @@
+namespace bs_media
+
+/// Decodes raw Annex-B H.264 bitstream bytes using 100% Pure-Blood `angiogram.h264`.
+/// Works natively on Windows and Linux with zero FFmpeg and zero macOS FFI.
+pub fn decode_h264_annexb(data: [u8], max_frames: u64) -> Vec<RgbaFrame> {
+    let dec = angiogram.h264.decoder()
+    let frames: Vec<RgbaFrame> = []
+    let pic = angiogram.h264.Picture {}
+    let n = data.len()
+    let pos: u64 = 0
+    let pts: u64 = 0
+
+    // Scan Annex-B start codes (00 00 01 or 00 00 00 01) and feed NAL units to angiogram.h264
+    let nal_start: Option<u64> = .None
+    while pos + 3u64 <= n {
+        let is_sc3 = data[pos] == 0u8 && data[pos + 1u64] == 0u8 && data[pos + 2u64] == 1u8
+        let is_sc4 = pos + 4u64 <= n && data[pos] == 0u8 && data[pos + 1u64] == 0u8 && data[pos + 2u64] == 0u8 && data[pos + 3u64] == 1u8
+        if is_sc3 || is_sc4 {
+            if nal_start is .Some(s) && pos > s {
+                dec.decode_part(data[s..pos], pts)
+                pts = pts + 3000u64
+                while frames.len() < max_frames {
+                    if dec.picture(mut pic).is_none() { break }
+                    if pic.w > 0u64 && pic.h > 0u64 {
+                        frames.push(yuv420_to_rgba(pic.w, pic.h, pic.y, pic.u, pic.v))
+                    }
+                }
+            }
+            let sc_len = if is_sc4 { 4u64 } else { 3u64 }
+            nal_start = .Some(pos + sc_len)
+            pos = pos + sc_len
+        } else {
+            pos = pos + 1u64
+        }
+    }
+
+    if nal_start is .Some(s) && s < n {
+        dec.decode_part(data[s..n], pts)
+    }
+    dec.end()
+    while frames.len() < max_frames {
+        if dec.picture(mut pic).is_none() { break }
+        if pic.w > 0u64 && pic.h > 0u64 {
+            frames.push(yuv420_to_rgba(pic.w, pic.h, pic.y, pic.u, pic.v))
+        }
+    }
+    frames
+}
+
+/// Decodes any audio file supported by `korotkoff` (WAV, FLAC, MP3, MP2, Opus, Vorbis)
+/// into an interleaved `f32` `AudioBuffer` in 100% Pure Blood.
+pub fn decode_audio_bytes(move data: Vec<u8>) -> AudioBuffer fails { korotkoff.pcm.Error } {
+    let song = korotkoff.open(move data)?
+    let rate = song.info.format.rate.to_u64()
+    let channels = song.info.format.channels.to_u64()
+    let samples: Vec<f32> = []
+    while song.next(mut samples) > 0u64 {}
+    AudioBuffer {
+        sample_rate: if rate > 0u64 { rate } else { 48000u64 }
+        channels: if channels > 0u64 { channels } else { 2u64 }
+        samples: move samples
+    }
+}
+
+/// Encodes an `AudioBuffer` to ADTS `.aac` bytes using 100% Pure-Blood `korotkoff.aac.encoder`.
+pub fn encode_aac_adts(buf: AudioBuffer, bitrate_bps: u32) -> Vec<u8> fails { korotkoff.pcm.Error } {
+    let ch = std.num.clamp(buf.channels, 1u64, 2u64).to_u32()
+    let rate = if buf.sample_rate > 0u64 { buf.sample_rate.to_u32() } else { 48000u32 }
+    let enc = korotkoff.aac.encoder(rate, ch, bitrate_bps)?
+    let packets: Vec<std.bytes.Bytes> = []
+    enc.feed(buf.samples, mut packets)
+    enc.finish(mut packets)
+
+    let out = std.bytes.Bytes.new()
+    for pkt in packets {
+        let hdr = enc.header(pkt.len())
+        out.push_bytes(hdr)
+        out.push_bytes(pkt.view_of())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Encodes an `AudioBuffer` to standard 16-bit PCM RIFF WAV bytes (zero external deps).
+pub fn encode_wav_pcm16(buf: AudioBuffer) -> Vec<u8> {
+    let ch = std.num.clamp(buf.channels, 1u64, 2u64)
+    let rate = if buf.sample_rate > 0u64 { buf.sample_rate } else { 48000u64 }
+    let num_samples = buf.samples.len()
+    let data_bytes = num_samples * 2u64
+    let out = std.bytes.Bytes.with_capacity(44u64 + data_bytes)
+
+    out.push_str("RIFF")
+    out.push_u32_le((36u64 + data_bytes).to_u32())
+    out.push_str("WAVE")
+    out.push_str("fmt ")
+    out.push_u32_le(16u32)
+    out.push_u16_le(1u16) // PCM
+    out.push_u16_le(ch.to_u16())
+    out.push_u32_le(rate.to_u32())
+    out.push_u32_le((rate * ch * 2u64).to_u32())
+    out.push_u16_le((ch * 2u64).to_u16())
+    out.push_u16_le(16u16)
+    out.push_str("data")
+    out.push_u32_le(data_bytes.to_u32())
+
+    for s in buf.samples {
+        let clamped = std.num.clamp(s, -1.0, 1.0)
+        let pcm_i = (clamped * 32767.0).to_i64()
+        let pcm_u = (pcm_i & 0xffff).to_u16()
+        out.push_u16_le(pcm_u)
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// One cached decoded frame in the bounded LRU RAM ring buffer (M3).
+pub struct CachedFrameEntry {
+    pub frame_idx: u64 = 0
+    pub last_used_seq: u64 = 0
+    pub frame: RgbaFrame = RgbaFrame {}
+}
+
+/// Decoded & indexed media entry stored in `MediaCache` (M3: persistent sequential H.264 decoder + LRU cache).
+pub struct CachedAsset {
+    pub asset_id: u64 = 0
+    pub frames: Vec<RgbaFrame> = []
+    pub lru_frames: Vec<CachedFrameEntry> = []
+    pub mp4_raw: Vec<u8> = []
+    pub mp4_index: Option<Mp4File> = .None
+    pub seq_decoder: Option<angiogram.h264.Decoder> = .None
+    pub seq_sample_idx: Option<u64> = .None
+    pub seq_last_frame: Option<RgbaFrame> = .None
+    pub audio: Option<AudioBuffer> = .None
+    pub waveform_peaks: Vec<f32> = []
+}
+
+/// Hybrid in-memory media cache with bounded LRU frame eviction and zero-lag sequential H.264 decoding.
+pub struct MediaCache {
+    pub entries: Vec<CachedAsset> = []
+    pub max_lru_per_asset: u64 = 64
+    pub access_seq: u64 = 1
+}
+
+pub fn MediaCache.new() -> MediaCache {
+    MediaCache {}
+}
+
+pub fn MediaCache.put_frames(mut cache: MediaCache, asset_id: u64, move frames: Vec<RgbaFrame>) {
+    for e in mut cache.entries {
+        if e.asset_id == asset_id {
+            e.frames = move frames
+            return
+        }
+    }
+    cache.entries.push(CachedAsset { asset_id: asset_id, frames: move frames })
+}
+
+pub fn MediaCache.put_mp4(mut cache: MediaCache, asset_id: u64, move raw: Vec<u8>, move parsed: Mp4File) {
+    for e in mut cache.entries {
+        if e.asset_id == asset_id {
+            e.mp4_raw = move raw
+            e.mp4_index = .Some(move parsed)
+            e.lru_frames.clear()
+            return
+        }
+    }
+    cache.entries.push(CachedAsset { asset_id: asset_id, mp4_raw: move raw, mp4_index: .Some(move parsed) })
+}
+
+pub fn MediaCache.put_audio(mut cache: MediaCache, asset_id: u64, move buf: AudioBuffer) {
+    let peaks = compute_waveform_peaks(buf, 96u64)
+    for e in mut cache.entries {
+        if e.asset_id == asset_id {
+            e.audio = .Some(move buf)
+            e.waveform_peaks = move peaks
+            return
+        }
+    }
+    cache.entries.push(CachedAsset { asset_id: asset_id, audio: .Some(move buf), waveform_peaks: move peaks })
+}
+
+priv fn feed_mp4_sample(mut dec: angiogram.h264.Decoder, data: [u8], smp: Mp4Sample, nal_len_size: u64) {
+    let s_end = smp.offset + smp.size
+    if s_end > data.len() { return }
+    let nls = std.num.clamp(nal_len_size, 1u64, 4u64)
+    let p = smp.offset
+    while p + nls <= s_end {
+        let nal_len: u64 = 0
+        for k in 0u64..nls {
+            nal_len = (nal_len << 8u64) | data[p + k].to_u64()
+        }
+        p = p + nls
+        if nal_len == 0u64 || p + nal_len > s_end { break }
+        dec.decode_part(data[p..(p + nal_len)], smp.pts_ticks)
+        p = p + nal_len
+    }
+}
+
+/// Zero-lag M3 frame fetcher:
+/// 1. Instant hit in `lru_frames`
+/// 2. Sequential 1-packet step on persistent `angiogram.h264.Decoder` (no GOP reset!)
+/// 3. `O(log N)` keyframe GOP seek only on backward/far jumps, caching decoded frames in LRU.
+pub fn MediaCache.get_frame_at_ms(mut cache: MediaCache, asset_id: u64, target_ms: u64) -> Option<RgbaFrame> {
+    let seq = cache.access_seq
+    cache.access_seq = cache.access_seq + 1u64
+    let cap = std.num.max(cache.max_lru_per_asset, 8u64)
+
+    for e in mut cache.entries {
+        if e.asset_id != asset_id { continue }
+        if !e.frames.is_empty() {
+            let fidx = ((target_ms * 30u64) / 1000u64) % e.frames.len()
+            return .Some(e.frames[fidx].clone())
+        }
+        let vtr_opt: Option<Mp4Track> = match e.mp4_index {
+            .Some(mp4) => match mp4.video_track {
+                .Some(vt) => .Some(vt.clone())
+                .None => .None
+            }
+            .None => .None
+        }
+        let .Some(vtr) = vtr_opt else { return .None }
+        let .Some((key_idx, target_idx)) = vtr.find_gop_range(target_ms) else { return .None }
+
+        // 1. Check LRU cache first (O(1) hit!)
+        for lf in mut e.lru_frames {
+            if lf.frame_idx == target_idx {
+                lf.last_used_seq = seq
+                return .Some(lf.frame.clone())
+            }
+        }
+
+        // 2. Check if we can step our persistent sequential decoder forward without GOP reset!
+        let can_step = match e.seq_sample_idx {
+            .Some(prev) => e.seq_decoder.is_some() && target_idx >= prev && target_idx <= prev + 10u64
+            .None => false
+        }
+
+        if can_step {
+            let prev_idx = match e.seq_sample_idx { .Some(v) => v, .None => 0u64 }
+            if target_idx == prev_idx && e.seq_last_frame.is_some() {
+                return e.seq_last_frame.clone()
+            }
+            let dec_opt = std.mem.replace(mut e.seq_decoder, .None)
+            if dec_opt is .Some(dec) {
+                let pic = angiogram.h264.Picture {}
+                let out_frame: Option<RgbaFrame> = e.seq_last_frame.clone()
+                for si in (prev_idx + 1u64)..=target_idx {
+                    feed_mp4_sample(mut dec, e.mp4_raw.view_of(), vtr.samples[si], vtr.nal_len_size)
+                    while dec.picture(mut pic).is_some() {
+                        if pic.w > 0u64 && pic.h > 0u64 {
+                            out_frame = .Some(yuv420_to_rgba(pic.w, pic.h, pic.y, pic.u, pic.v))
+                        }
+                    }
+                }
+                e.seq_decoder = .Some(move dec)
+                e.seq_sample_idx = .Some(target_idx)
+                if out_frame is .Some(fr) {
+                    e.seq_last_frame = .Some(fr.clone())
+                    insert_lru_entry(mut e.lru_frames, cap, target_idx, seq, fr.clone())
+                    return .Some(move fr)
+                }
+            }
+        }
+
+        // 3. Backward/far seek: open fresh decoder from nearest `stss` keyframe and step to `target_idx`
+        let dec = angiogram.h264.decoder()
+        for hdr in vtr.sps_pps {
+            dec.decode_part(hdr.view_of(), 0u64)
+        }
+        let pic = angiogram.h264.Picture {}
+        let out_frame: Option<RgbaFrame> = .None
+        for si in key_idx..=target_idx {
+            feed_mp4_sample(mut dec, e.mp4_raw.view_of(), vtr.samples[si], vtr.nal_len_size)
+            while dec.picture(mut pic).is_some() {
+                if pic.w > 0u64 && pic.h > 0u64 {
+                    out_frame = .Some(yuv420_to_rgba(pic.w, pic.h, pic.y, pic.u, pic.v))
+                }
+            }
+        }
+        e.seq_decoder = .Some(move dec)
+        e.seq_sample_idx = .Some(target_idx)
+        if out_frame is .Some(fr) {
+            e.seq_last_frame = .Some(fr.clone())
+            insert_lru_entry(mut e.lru_frames, cap, target_idx, seq, fr.clone())
+            return .Some(move fr)
+        }
+        return .None
+    }
+    .None
+}
+
+priv fn insert_lru_entry(mut lru: Vec<CachedFrameEntry>, cap: u64, frame_idx: u64, seq: u64, move frame: RgbaFrame) {
+    if lru.len() >= cap {
+        let evict_i: u64 = 0
+        let min_seq = lru[0u64].last_used_seq
+        for i in 1u64..lru.len() {
+            if lru[i].last_used_seq < min_seq {
+                min_seq = lru[i].last_used_seq
+                evict_i = i
+            }
+        }
+        lru[evict_i] = CachedFrameEntry { frame_idx: frame_idx, last_used_seq: seq, frame: move frame }
+    } else {
+        lru.push(CachedFrameEntry { frame_idx: frame_idx, last_used_seq: seq, frame: move frame })
+    }
+}
+
+pub fn MediaCache.get_frame(cache: MediaCache, asset_id: u64, frame_idx: u64) -> Option<RgbaFrame> {
+    for e in cache.entries {
+        if e.asset_id == asset_id {
+            for lf in e.lru_frames {
+                if lf.frame_idx == frame_idx {
+                    return .Some(lf.frame.clone())
+                }
+            }
+            if !e.frames.is_empty() {
+                let idx = frame_idx % e.frames.len()
+                return .Some(e.frames[idx].clone())
+            }
+        }
+    }
+    .None
+}
+
+/// Inserts a decoded frame into the bounded LRU cache for `asset_id` (evicts least-recently-used if full).
+pub fn MediaCache.put_lru_frame(mut cache: MediaCache, asset_id: u64, frame_idx: u64, move frame: RgbaFrame) {
+    let seq = cache.access_seq
+    cache.access_seq = cache.access_seq + 1u64
+    let cap = std.num.max(cache.max_lru_per_asset, 4u64)
+    for e in mut cache.entries {
+        if e.asset_id == asset_id {
+            for lf in mut e.lru_frames {
+                if lf.frame_idx == frame_idx {
+                    lf.last_used_seq = seq
+                    lf.frame = move frame
+                    return
+                }
+            }
+            if e.lru_frames.len() >= cap {
+                let evict_i: u64 = 0
+                let min_seq = e.lru_frames[0u64].last_used_seq
+                for i in 1u64..e.lru_frames.len() {
+                    if e.lru_frames[i].last_used_seq < min_seq {
+                        min_seq = e.lru_frames[i].last_used_seq
+                        evict_i = i
+                    }
+                }
+                e.lru_frames[evict_i] = CachedFrameEntry { frame_idx: frame_idx, last_used_seq: seq, frame: move frame }
+            } else {
+                e.lru_frames.push(CachedFrameEntry { frame_idx: frame_idx, last_used_seq: seq, frame: move frame })
+            }
+            return
+        }
+    }
+}
+
+/// Probes and imports a media file from disk using 100% Pure-Blood ISO-BMFF MP4 demuxer, `angiogram`, and `korotkoff`.
+pub fn import_media_file(path: str, asset_id: u64, mut cache: MediaCache) -> bs_core.MediaAsset needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw = std.sys.Fs.read(path)?
+    let lower = path.clone()
+    let is_audio = lower.ends_with(".wav") || lower.ends_with(".mp3") || lower.ends_with(".flac") || lower.ends_with(".ogg") || lower.ends_with(".opus")
+    if is_audio {
+        let dec = try { decode_audio_bytes(move raw)? } catch { korotkoff.pcm.Error { .. } => AudioBuffer {} }
+        let dur_ms = if dec.sample_rate > 0u64 && dec.channels > 0u64 {
+            ((dec.samples.len() / dec.channels) * 1000u64) / dec.sample_rate
+        } else {
+            5000u64
+        }
+        let rate = dec.sample_rate
+        let ch = dec.channels
+        cache.put_audio(asset_id, move dec)
+        return bs_core.MediaAsset {
+            id: asset_id
+            name: path.clone()
+            path: path.clone()
+            kind: .Audio
+            duration_ms: std.num.max(dur_ms, 500u64)
+            sample_rate: rate
+            channels: ch
+        }
+    }
+
+    // ISO-BMFF (.mp4/.mov/.m4v) & Matroska (.mkv/.webm) containers in 100% Pure Blood
+    let is_mp4 = lower.ends_with(".mp4") || lower.ends_with(".mov") || lower.ends_with(".m4v")
+    let is_mkv = lower.ends_with(".mkv") || lower.ends_with(".webm")
+    if is_mp4 || is_mkv {
+        let parsed_opt = if is_mkv { parse_mkv(raw.view_of()) } else { parse_mp4(raw.view_of()) }
+        if parsed_opt is .Some(parsed) {
+            let w: u64 = 1920
+            let h: u64 = 1080
+            let fps = 30.0
+            let dur_ms = std.num.max(parsed.duration_ms, 1000u64)
+            let rate: u64 = 48000
+            let ch: u64 = 2
+            if parsed.video_track is .Some(vt) {
+                if vt.width > 0u64 { w = vt.width }
+                if vt.height > 0u64 { h = vt.height }
+                fps = vt.fps
+            }
+            if parsed.audio_track is .Some(at) {
+                rate = at.sample_rate
+                ch = at.channels
+                if decode_mp4_aac_audio(raw.view_of(), at) is .Some(ab) {
+                    let resampled = resample_interleaved(ab, 48000u64, 2u64)
+                    cache.put_audio(asset_id, move resampled)
+                }
+            }
+            cache.put_mp4(asset_id, move raw, move parsed)
+            return bs_core.MediaAsset {
+                id: asset_id
+                name: path.clone()
+                path: path.clone()
+                kind: .Video
+                duration_ms: dur_ms
+                width: w
+                height: h
+                fps: fps
+                sample_rate: rate
+                channels: ch
+            }
+        }
+    }
+
+    // Raw Annex-B H.264 bitstream (.h264 / .264) via angiogram.h264
+    let frames = decode_h264_annexb(raw.view_of(), 60u64)
+    let w: u64 = if !frames.is_empty() { frames[0u64].width } else { 1920u64 }
+    let h: u64 = if !frames.is_empty() { frames[0u64].height } else { 1080u64 }
+    let dur_ms = if !frames.is_empty() { (frames.len() * 1000u64) / 30u64 } else { 5000u64 }
+    if !frames.is_empty() {
+        cache.put_frames(asset_id, move frames)
+    }
+    bs_core.MediaAsset {
+        id: asset_id
+        name: path.clone()
+        path: path.clone()
+        kind: .Video
+        duration_ms: std.num.max(dur_ms, 1000u64)
+        width: w
+        height: h
+        fps: 30.0
+    }
+}

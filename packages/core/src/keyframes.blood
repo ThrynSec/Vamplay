@@ -1,0 +1,186 @@
+namespace bs_core
+
+pub fn apply_easing(t: f64, easing: Easing) -> f64 {
+    let clamped = std.num.clamp(t, 0.0, 1.0)
+    match easing {
+        .Linear => clamped
+        .Hold => if clamped >= 1.0 { 1.0 } else { 0.0 }
+        .EaseIn => clamped * clamped * clamped
+        .EaseOut => {
+            let inv = 1.0 - clamped
+            1.0 - inv * inv * inv
+        }
+        .EaseInOut => {
+            if clamped < 0.5 {
+                4.0 * clamped * clamped * clamped
+            } else {
+                let inv = -2.0 * clamped + 2.0
+                1.0 - (inv * inv * inv) / 2.0
+            }
+        }
+    }
+}
+
+pub fn base_prop_value(t: Transform2D, prop: AnimProp) -> f64 {
+    match prop {
+        .PosX => t.x
+        .PosY => t.y
+        .ScaleX => t.scale_x
+        .ScaleY => t.scale_y
+        .Rotation => t.rotation_deg
+        .Opacity => t.opacity
+    }
+}
+
+pub fn eval_keyframe_track(track: KeyframeTrack, local_ms: u64, fallback: f64) -> f64 {
+    let n = track.keys.len()
+    if n == 0u64 {
+        return fallback
+    }
+    if n == 1u64 || local_ms <= track.keys[0u64].time_ms {
+        return track.keys[0u64].value
+    }
+    let last_idx = n - 1u64
+    if local_ms >= track.keys[last_idx].time_ms {
+        return track.keys[last_idx].value
+    }
+
+    for i in 0u64..last_idx {
+        let k0 = track.keys[i]
+        let k1 = track.keys[i + 1u64]
+        if local_ms >= k0.time_ms && local_ms <= k1.time_ms {
+            let span = k1.time_ms - k0.time_ms
+            if span == 0u64 {
+                return k1.value
+            }
+            let raw_t = (local_ms - k0.time_ms).to_f64() / span.to_f64()
+            let eased = apply_easing(raw_t, k0.easing)
+            return k0.value + (k1.value - k0.value) * eased
+        }
+    }
+    track.keys[last_idx].value
+}
+
+pub fn eval_clip_prop(clip: Clip, prop: AnimProp, local_ms: u64) -> f64 {
+    let fallback = base_prop_value(clip.transform, prop)
+    for kt in clip.keyframes {
+        if kt.prop == prop {
+            return eval_keyframe_track(kt, local_ms, fallback)
+        }
+    }
+    fallback
+}
+
+/// Evaluates keyframed transform + active Behavior preset at `local_ms` inside `clip`.
+pub fn eval_clip_transform(clip: Clip, local_ms: u64) -> Transform2D {
+    let x = eval_clip_prop(clip, .PosX, local_ms)
+    let y = eval_clip_prop(clip, .PosY, local_ms)
+    let sx = eval_clip_prop(clip, .ScaleX, local_ms)
+    let sy = eval_clip_prop(clip, .ScaleY, local_ms)
+    let rot = eval_clip_prop(clip, .Rotation, local_ms)
+    let op = std.num.clamp(eval_clip_prop(clip, .Opacity, local_ms), 0.0, 1.0)
+
+    let dx = 0.0
+    let dy = 0.0
+    let ds = 1.0
+    let dop = 1.0
+
+    if clip.behavior is .Some(b) {
+        let intro_ms: u64 = 450
+        let t = if local_ms < intro_ms {
+            apply_easing(local_ms.to_f64() / intro_ms.to_f64(), .EaseOut)
+        } else {
+            1.0
+        }
+        match b.kind {
+            .PopIn => {
+                ds = 0.72 + 0.28 * t
+                dop = t
+            }
+            .SlideUp => {
+                dy = (1.0 - t) * 48.0 * b.intensity
+                dop = t
+            }
+            .Pulse => {
+                let phase = (local_ms.to_f64() / 1000.0) * 6.28318530718
+                ds = 1.0 + 0.04 * b.intensity * std.f64.sin(phase)
+            }
+            .Drift => {
+                let sec = local_ms.to_f64() / 1000.0
+                dx = sec * 18.0 * b.intensity
+            }
+            .FadeReveal => {
+                dop = t
+            }
+        }
+    }
+
+    Transform2D {
+        x: x + dx
+        y: y + dy
+        scale_x: sx * ds
+        scale_y: sy * ds
+        rotation_deg: rot
+        anchor_x: clip.transform.anchor_x
+        anchor_y: clip.transform.anchor_y
+        opacity: std.num.clamp(op * dop, 0.0, 1.0)
+    }
+}
+
+/// Evaluates world transform walking `parent_clip_id` (bounded depth to prevent cycles).
+pub fn resolve_world_transform(comp: Composition, clip: Clip, comp_ms: u64) -> Transform2D {
+    let local_ms = if comp_ms >= clip.start_ms { comp_ms - clip.start_ms } else { 0u64 }
+    let t = eval_clip_transform(clip, local_ms)
+    let cur_parent = clip.parent_clip_id
+    let depth: u64 = 0
+    while depth < 8u64 {
+        let .Some(pid) = cur_parent else { break }
+        let found: Option<Clip> = .None
+        for tr in comp.tracks {
+            for c in tr.clips {
+                if c.id == pid {
+                    found = .Some(c.clone())
+                }
+            }
+        }
+        let .Some(parent_clip) = found else { break }
+        let p_local = if comp_ms >= parent_clip.start_ms { comp_ms - parent_clip.start_ms } else { 0u64 }
+        let pt = eval_clip_transform(parent_clip, p_local)
+        t = Transform2D {
+            x: pt.x + t.x * pt.scale_x
+            y: pt.y + t.y * pt.scale_y
+            scale_x: t.scale_x * pt.scale_x
+            scale_y: t.scale_y * pt.scale_y
+            rotation_deg: t.rotation_deg + pt.rotation_deg
+            anchor_x: t.anchor_x
+            anchor_y: t.anchor_y
+            opacity: std.num.clamp(t.opacity * pt.opacity, 0.0, 1.0)
+        }
+        cur_parent = parent_clip.parent_clip_id
+        depth = depth + 1u64
+    }
+    t
+}
+
+/// Upserts a keyframe on `clip` keeping keyframes sorted by `time_ms`.
+pub fn upsert_keyframe(mut clip: Clip, prop: AnimProp, kf: Keyframe) {
+    for tr in mut clip.keyframes {
+        if tr.prop == prop {
+            let replaced = false
+            for existing in mut tr.keys {
+                if existing.time_ms == kf.time_ms {
+                    existing.value = kf.value
+                    existing.easing = kf.easing
+                    replaced = true
+                }
+            }
+            if !replaced {
+                tr.keys.push(kf)
+                tr.keys.sort_by { (a: Keyframe, b: Keyframe) -> std.Ordering => a.time_ms.cmp(b.time_ms) }
+            }
+            return
+        }
+    }
+    let keys: Vec<Keyframe> = [kf]
+    clip.keyframes.push(KeyframeTrack { prop: prop, keys: move keys })
+}

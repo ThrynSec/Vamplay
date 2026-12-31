@@ -1,0 +1,414 @@
+/// Vampire BloodUI — SerumUI + Affinity Photo 2 Pro Studio Chrome components.
+///
+/// Generic over any application message type `<Msg>` so any Blood 0.0.25 desktop
+/// application can compose flush, edge-to-edge pro studio panels, flat dropdown
+/// menus, segmented pills, steppers, badges, and resize grips without chunky
+/// default `ui.kit.button` controls.
+namespace vampire_ui
+
+/// Subtle style helper for floating dropdown menu panels.
+pub fn dropdown_panel_style(pal: StudioPalette) -> ui.Style {
+    ui.Style {
+        bg: .Some(pal.panel_bg),
+        border_w: 1.0,
+        border: .Some(pal.hairline),
+        pad: ui.Insets.all(6.0),
+        radius: 6.0,
+    }
+}
+
+/// Subtle style helper for centered modal dialog cards.
+pub fn modal_card_style(pal: StudioPalette) -> ui.Style {
+    ui.Style {
+        bg: .Some(pal.panel_bg),
+        border_w: 1.0,
+        border: .Some(pal.hairline),
+        pad: ui.Insets.all(14.0),
+        radius: 8.0,
+    }
+}
+
+/// Flat borderless titlebar menu trigger (Affinity / VS Code / macOS style).
+pub fn menu_trigger<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    label: str,
+    active: bool,
+    move msg: Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: if active { .Some(pal.card_active_bg) } else { .None },
+        hover_bg: .Some(pal.card_bg),
+        pad: ui.Insets.xy(8.0, 4.0),
+        radius: 4.0,
+    })
+    v.row(id, ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("${id}-t", label, v.style(ui.Style {
+            color: .Some(pal.text),
+            font: ui.Font.sized(11.5, ui.FACE_REGULAR),
+        }))
+        v.decorative()
+    }
+    v.on_click(move msg)
+    v.describe_click_label("${label} menu")
+}
+
+/// Sleek Affinity / SerumUI dropdown menu row: left-aligned label, 2.5px vertical
+/// accent indicator when active, subtle hover pill, and right-aligned shortcut/status hint.
+pub fn menu_item<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    label: str,
+    hint: str,
+    active: bool,
+    move msg: Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: if active { .Some(pal.card_active_bg) } else { .None },
+        hover_bg: .Some(pal.card_bg),
+        pad: ui.Insets.xy(8.0, 3.0),
+        radius: 4.0,
+    })
+    v.row(id, ui.Box { w: .Fill, h: .Fixed { pt: 25.0 }, gap: 6.0, align: .Center, style: st }) { mut v =>
+        v.rect("${id}-dot", ui.Box {
+            w: .Fixed { pt: 2.5 }, h: .Fixed { pt: 13.0 },
+            style: v.style(ui.Style {
+                bg: .Some(if active { pal.accent } else { ui.Color.clear() }),
+                radius: 1.0,
+            }),
+        })
+        v.decorative()
+        v.text("${id}-lbl", label, v.style(ui.Style {
+            color: .Some(pal.text),
+            font: ui.Font.sized(11.5, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }),
+        }))
+        v.decorative()
+        v.space()
+        if hint != "" {
+            v.text("${id}-hint", hint, v.style(ui.Style {
+                color: .Some(if active { pal.accent } else { pal.muted }),
+                font: ui.Font.sized(10.0, ui.FACE_REGULAR),
+            }))
+            v.decorative()
+        }
+    }
+    v.on_click(move msg)
+    v.describe_click_label(label)
+}
+
+/// Subtle 9.5pt uppercase section header inside studio dropdown menus or sidebars.
+pub fn menu_section<Msg>(mut v: ui.View<Msg>, pal: StudioPalette, id: str, label: str) {
+    v.row(id, ui.Box {
+        w: .Fill, h: .Fixed { pt: 20.0 }, align: .Center,
+        style: v.style(ui.Style { pad: ui.Insets { top: 4.0, right: 8.0, bottom: 1.0, left: 10.0 } }),
+    }) { mut v =>
+        v.text("${id}-t", label, v.style(ui.Style {
+            color: .Some(pal.muted),
+            font: ui.Font.sized(9.5, ui.FACE_MEDIUM),
+        }))
+        v.decorative()
+    }
+}
+
+/// Flat SerumUI studio panel tab with a crisp 2px bottom accent underline when active.
+pub fn panel_tab<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    label: str,
+    active: bool,
+    move msg: Msg,
+) {
+    v.col(id, ui.Box {
+        w: .Hug, h: .Fixed { pt: 26.0 }, gap: 0.0, align: .Center, justify: .SpaceBetween,
+        style: v.style(ui.Style {
+            bg: if active { .Some(pal.panel_bg) } else { .None },
+            hover_bg: .Some(pal.card_bg),
+            pad: ui.Insets { top: 4.0, right: 10.0, bottom: 0.0, left: 10.0 },
+        }),
+    }) { mut v =>
+        v.text("${id}-lbl", label, v.style(ui.Style {
+            color: .Some(if active { pal.text } else { pal.muted }),
+            font: ui.Font.sized(11.5, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }),
+        }))
+        v.decorative()
+        v.rect("${id}-bar", ui.Box {
+            w: .Fill, h: .Fixed { pt: 2.0 },
+            style: v.style(ui.Style {
+                bg: .Some(if active { pal.accent } else { ui.Color.clear() }),
+                radius: 1.0,
+            }),
+        })
+        v.decorative()
+    }
+    v.on_click(move msg)
+    v.describe_click_label("${label} tab")
+}
+
+/// Crisp 1px vertical structural hairline divider.
+pub fn vsep<Msg>(mut v: ui.View<Msg>, pal: StudioPalette, id: str, h_pt: f32) {
+    v.rect(id, ui.Box {
+        w: .Fixed { pt: 1.0 }, h: .Fixed { pt: h_pt },
+        style: v.style(ui.Style { bg: .Some(pal.hairline) }),
+    })
+    v.decorative()
+}
+
+/// Crisp 1px horizontal structural hairline divider.
+pub fn hsep<Msg>(mut v: ui.View<Msg>, pal: StudioPalette, id: str) {
+    v.rect(id, ui.Box {
+        w: .Fill, h: .Fixed { pt: 1.0 },
+        style: v.style(ui.Style { bg: .Some(pal.hairline) }),
+    })
+    v.decorative()
+}
+
+/// Sleek SerumUI segmented pill button (replaces bulky solid-fill kit toggles).
+pub fn seg_btn<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    label: str,
+    active: bool,
+    move msg: Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: if active { .Some(pal.card_active_bg) } else { .None },
+        hover_bg: .Some(pal.card_bg),
+        border_w: if active { 1.0 } else { 0.0 },
+        border: if active { .Some(pal.accent) } else { .None },
+        pad: ui.Insets.xy(8.0, 2.0),
+        radius: 4.0,
+    })
+    v.row(id, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("${id}-t", label, v.style(ui.Style {
+            color: .Some(if active { pal.text } else { pal.muted }),
+            font: ui.Font.sized(11.0, if active { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }),
+        }))
+        v.decorative()
+    }
+    v.on_click(move msg)
+    v.describe_click_label(label)
+}
+
+/// Button emphasis level for `action_pill` (avoids multiple boolean flag parameters).
+@derive(Eq, Show, Copy)
+pub enum PillTone {
+    Secondary,
+    Primary,
+    Disabled,
+}
+
+/// Sleek flat 22pt SerumUI action pill for tool context bars, popovers, and dialogs.
+pub fn action_pill<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    label: str,
+    tone: PillTone,
+    move msg: Msg,
+) {
+    let primary: bool = tone == .Primary
+    let disabled: bool = tone == .Disabled
+    let st = v.style(ui.Style {
+        bg: .Some(if primary { pal.accent } else { pal.card_bg }),
+        hover_bg: if disabled { .None } else { .Some(if primary { pal.accent } else { pal.card_active_bg }) },
+        border_w: 1.0,
+        border: .Some(if primary { pal.accent } else { pal.hairline }),
+        pad: ui.Insets.xy(9.0, 2.0),
+        radius: 4.0,
+        opacity: if disabled { 0.42f32 } else { 1.0f32 },
+    })
+    v.row(id, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("${id}-t", label, v.style(ui.Style {
+            color: .Some(if primary { pal.accent_text } else if disabled { pal.muted } else { pal.text }),
+            font: ui.Font.sized(11.0, if primary { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }),
+        }))
+        v.decorative()
+    }
+    if !disabled { v.on_click(move msg) }
+    v.describe_click_label(label)
+}
+
+/// Compact flat 20x20 stepper button (`<`, `>`, `-`, `+`, `x`) for blend modes, shapes, and numeric bars.
+pub fn stepper_btn<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    label: str,
+    move msg: Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(pal.card_bg),
+        hover_bg: .Some(pal.card_active_bg),
+        border_w: 1.0,
+        border: .Some(pal.hairline),
+        radius: 4.0,
+    })
+    v.row(id, ui.Box { w: .Fixed { pt: 20.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("${id}-t", label, v.style(ui.Style {
+            color: .Some(pal.text),
+            font: ui.Font.sized(11.0, ui.FACE_MEDIUM),
+        }))
+        v.decorative()
+    }
+    v.on_click(move msg)
+    v.describe_click_label(label)
+}
+
+/// Compact micro-pill (34x20pt) for narrow tool docks (prevents text ellipsis cropping).
+pub fn micro_btn<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    label: str,
+    disabled: bool,
+    move msg: Msg,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(pal.card_bg),
+        hover_bg: if disabled { .None } else { .Some(pal.card_active_bg) },
+        border_w: 1.0,
+        border: .Some(pal.hairline),
+        pad: ui.Insets.xy(4.0, 2.0),
+        radius: 3.0,
+        opacity: if disabled { 0.4f32 } else { 1.0f32 },
+    })
+    v.row(id, ui.Box { w: .Fixed { pt: 34.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("${id}-t", label, v.style(ui.Style {
+            color: .Some(if disabled { pal.muted } else { pal.text }),
+            font: ui.Font.sized(10.0, ui.FACE_MEDIUM),
+        }))
+        v.decorative()
+    }
+    if !disabled { v.on_click(move msg) }
+    v.describe_click_label(label)
+}
+
+/// Flat Affinity-style 26x24pt icon button using `draw_chrome_icon`.
+@derive(Eq, Show, Copy)
+pub enum IconBtnState {
+    Normal,
+    Active,
+    Disabled,
+}
+
+pub fn chrome_icon_btn<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    label: str,
+    icon_kind: u8,
+    state: IconBtnState,
+    move msg: Msg,
+) {
+    let active: bool = state == .Active
+    let disabled: bool = state == .Disabled
+    let fg: ui.Color = if disabled {
+        pal.muted
+    } else if active {
+        pal.accent
+    } else {
+        pal.text
+    }
+    let st = v.style(ui.Style {
+        bg: if active { .Some(pal.card_active_bg) } else { .None },
+        hover_bg: if disabled { .None } else { .Some(pal.card_bg) },
+        border_w: if active { 1.0 } else { 0.0 },
+        border: if active { .Some(pal.accent) } else { .None },
+        radius: 4.0,
+    })
+    v.row(id, ui.Box {
+        w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 24.0 },
+        align: .Center, justify: .Center,
+        style: st,
+    }) { mut v =>
+        v.canvas("${id}-ic", ui.Size { w: 16.0f32, h: 16.0f32 }, |mut c, _| {
+            draw_chrome_icon(icon_kind, mut c, 16.0f32, fg)
+        })
+        v.decorative()
+    }
+    if !disabled { v.on_click(move msg) }
+    v.describe_click_label(label)
+}
+
+/// Compact 9.5pt Affinity-style badge pill (e.g., `ADJ`, `FLT`, `FX`, `M`, `T`).
+pub fn badge<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    label: str,
+    accented: bool,
+) {
+    v.row(id, ui.Box {
+        w: .Hug, h: .Fixed { pt: 16.0 }, align: .Center, justify: .Center,
+        style: v.style(ui.Style {
+            bg: .Some(if accented { pal.card_active_bg } else { pal.card_bg }),
+            border_w: 1.0,
+            border: .Some(if accented { pal.accent } else { pal.hairline }),
+            pad: ui.Insets.xy(4.0, 0.0),
+            radius: 3.0,
+        }),
+    }) { mut v =>
+        v.text("${id}-t", label, v.style(ui.Style {
+            color: .Some(if accented { pal.accent } else { pal.muted }),
+            font: ui.Font.sized(9.0, ui.FACE_MEDIUM),
+        }))
+        v.decorative()
+    }
+    v.decorative()
+}
+
+/// Clickable numeric readout pill (e.g. `12px`, `80%`) that emits `begin_edit` on click.
+pub fn editable_num_pill<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    val_str: str,
+    suffix: str,
+    active: bool,
+    move begin_edit: Msg,
+) {
+    let pill_st = v.style(ui.Style {
+        bg: .Some(if active { pal.card_active_bg } else { pal.card_bg }),
+        hover_bg: .Some(pal.card_active_bg),
+        border_w: 1.0,
+        border: .Some(if active { pal.accent } else { pal.hairline }),
+        pad: ui.Insets.xy(6.0, 2.0),
+        radius: 4.0,
+    })
+    v.row(id, ui.Box { w: .Hug, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: pill_st }) { mut v =>
+        v.text("${id}-t", "${val_str}${suffix}", v.style(ui.Style {
+            color: .Some(pal.text),
+            font: ui.Font.sized(11.5, ui.FACE_REGULAR),
+        }))
+        v.decorative()
+    }
+    v.on_click(move begin_edit)
+    v.describe_click_label("Edit ${val_str}${suffix}")
+}
+
+/// Understated 3-dot vertical dock resize grip (replaces ugly thick splitter bars).
+pub fn resize_grip<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    active: bool,
+) {
+    v.row(id, ui.Box {
+        w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 24.0 },
+        align: .Center, justify: .Center,
+        style: v.style(ui.Style {
+            bg: if active { .Some(pal.card_active_bg) } else { .None },
+            hover_bg: .Some(pal.card_bg),
+            radius: 3.0,
+        }),
+    }) { mut v =>
+        v.canvas("${id}-dots", ui.Size { w: 8.0f32, h: 24.0f32 }, |mut c, _| {
+            draw_grip_dots(mut c, if active { pal.accent } else { pal.muted })
+        })
+        v.decorative()
+    }
+}

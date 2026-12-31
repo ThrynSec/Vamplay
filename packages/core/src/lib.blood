@@ -1,0 +1,59 @@
+namespace bs_core
+
+pub fn version() -> str { "0.1.0" }
+
+test "bshot json roundtrip and undo redo" {
+    let p = demo_project()
+    let bus = CommandBus.new()
+
+    // Split Rev clip at 3500ms (Rev Split-and-Switch!)
+    let ok = bus.dispatch(mut p, .SplitClip { clip_id: 20, split_at_ms: 3500 })
+    assert ok
+    assert p.compositions[0u64].tracks[1u64].clips.len() == 3u64
+    assert bus.can_undo()
+
+    // Undo restores 2 clips
+    let undone = bus.undo(mut p)
+    assert undone.is_some()
+    assert p.compositions[0u64].tracks[1u64].clips.len() == 2u64
+    assert bus.can_redo()
+
+    // Redo restores 3 clips
+    let redone = bus.redo(mut p)
+    assert redone.is_some()
+    assert p.compositions[0u64].tracks[1u64].clips.len() == 3u64
+
+    // .bshot round-trip serialization
+    let encoded = encode_bshot(p)
+    let decoded = decode_bshot(encoded)?
+    assert decoded.name == p.name
+    assert decoded.captions.len() == 3u64
+    assert decoded.compositions[0u64].tracks[1u64].clips.len() == 3u64
+}
+
+test "keyframe easing and srt export/import" {
+    let p = demo_project()
+    let srt = export_srt(p.captions)
+    assert srt.contains("00:00:00,400 --> 00:00:03,800")
+    let next_id: u64 = 900
+    let parsed = parse_srt_or_vtt(srt, mut next_id)
+    assert parsed.len() == 3u64
+    assert parsed[0u64].start_ms == 400u64
+    assert parsed[0u64].text == "Welcome to Bloodshot Studio."
+
+    let clip = Clip { id: 1, name: "Anim", start_ms: 0, duration_ms: 2000 }
+    upsert_keyframe(mut clip, .PosX, Keyframe { time_ms: 0, value: 0.0, easing: .Linear })
+    upsert_keyframe(mut clip, .PosX, Keyframe { time_ms: 1000, value: 100.0, easing: .Linear })
+    let mid = eval_clip_prop(clip, .PosX, 500u64)
+    assert mid > 49.9 && mid < 50.1
+}
+
+test "m7 relink media command and undo" {
+    let p = demo_project()
+    let bus = CommandBus.new()
+    let ok = bus.dispatch(mut p, .RelinkMedia { asset_id: 10u64, new_path: "D:/Footage/real_screen.mp4" })
+    assert ok
+    assert p.media_bin[0u64].path == "D:/Footage/real_screen.mp4"
+    let _ = bus.undo(mut p)
+    assert p.media_bin[0u64].path == "media/screen_demo.mp4"
+}

@@ -1,0 +1,675 @@
+namespace bs_media
+
+/// One demuxed sample (video frame or audio packet) inside an ISO-BMFF `.mp4`/`.mov` track.
+@derive(Copy)
+pub struct Mp4Sample {
+    pub offset: u64 = 0
+    pub size: u64 = 0
+    pub dts_ticks: u64 = 0
+    pub pts_ticks: u64 = 0
+    pub duration_ticks: u64 = 0
+    pub is_keyframe: bool = false
+}
+
+@derive(Copy, Eq)
+pub enum Mp4TrackKind {
+    VideoH264
+    AudioAac
+    Other
+}
+
+/// Parsed ISO-BMFF / Matroska track metadata, codec config (`avcC` / `esds` / `OpusHead`), and complete sample index.
+pub struct Mp4Track {
+    pub track_id: u64 = 1
+    pub kind: Mp4TrackKind = .Other
+    pub timescale: u64 = 1000
+    pub duration_ticks: u64 = 0
+    pub width: u64 = 0
+    pub height: u64 = 0
+    pub fps: f64 = 30.0
+    pub sample_rate: u64 = 48000
+    pub channels: u64 = 2
+    /// Length prefix size in AVCC video samples (usually 4 bytes).
+    pub nal_len_size: u64 = 4
+    /// SPS + PPS NAL units extracted from `avcC` (raw NAL payloads without start codes).
+    pub sps_pps: Vec<Vec<u8>> = []
+    /// `AudioSpecificConfig` bytes extracted from `esds` for `korotkoff.aac.decoder`.
+    pub aac_config: Vec<u8> = []
+    pub samples: Vec<Mp4Sample> = []
+}
+
+pub fn Mp4Track.compute_fps(tr: Mp4Track) -> f64 {
+    if tr.samples.len() >= 2u64 && tr.timescale > 0u64 {
+        let last = tr.samples[tr.samples.len() - 1u64]
+        let total_ticks = last.dts_ticks + last.duration_ticks
+        if total_ticks > 0u64 {
+            let secs = total_ticks.to_f64() / tr.timescale.to_f64()
+            if secs > 0.01 {
+                return std.num.clamp(tr.samples.len().to_f64() / secs, 1.0, 240.0)
+            }
+        }
+    }
+    30.0
+}
+
+pub struct Mp4File {
+    pub duration_ms: u64 = 0
+    pub video_track: Option<Mp4Track> = .None
+    pub audio_track: Option<Mp4Track> = .None
+}
+
+priv fn read_u16_be(b: [u8], pos: u64) -> u64 {
+    if pos + 2u64 > b.len() { return 0u64 }
+    (b[pos].to_u64() << 8u64) | b[pos + 1u64].to_u64()
+}
+
+priv fn read_u32_be(b: [u8], pos: u64) -> u64 {
+    if pos + 4u64 > b.len() { return 0u64 }
+    (b[pos].to_u64() << 24u64)
+        | (b[pos + 1u64].to_u64() << 16u64)
+        | (b[pos + 2u64].to_u64() << 8u64)
+        | b[pos + 3u64].to_u64()
+}
+
+priv fn read_u64_be(b: [u8], pos: u64) -> u64 {
+    if pos + 8u64 > b.len() { return 0u64 }
+    (read_u32_be(b, pos) << 32u64) | read_u32_be(b, pos + 4u64)
+}
+
+priv fn fourcc_eq(b: [u8], pos: u64, a: u8, c: u8, d: u8, e: u8) -> bool {
+    if pos + 4u64 > b.len() { return false }
+    b[pos] == a && b[pos + 1u64] == c && b[pos + 2u64] == d && b[pos + 3u64] == e
+}
+
+priv struct BoxSpan {
+    pub hdr_size: u64
+    pub payload_start: u64
+    pub end: u64
+    pub type_pos: u64
+}
+
+priv fn next_box(data: [u8], pos: u64, limit: u64) -> Option<BoxSpan> {
+    if pos + 8u64 > limit || limit > data.len() { return .None }
+    let sz32 = read_u32_be(data, pos)
+    let hdr: u64 = 8
+    let total = sz32
+    if sz32 == 1u64 {
+        if pos + 16u64 > limit { return .None }
+        total = read_u64_be(data, pos + 8u64)
+        hdr = 16u64
+    } else if sz32 == 0u64 {
+        total = limit - pos
+    }
+    if total < hdr || pos + total > limit { return .None }
+    .Some(BoxSpan {
+        hdr_size: hdr
+        payload_start: pos + hdr
+        end: pos + total
+        type_pos: pos + 4u64
+    })
+}
+
+priv struct SttsEntry { count: u64, delta: u64 }
+priv struct StscEntry { first_chunk: u64, samples_per_chunk: u64 }
+
+/// Parses an ISO-BMFF `avcC` configuration box (ISO/IEC 14496-15) into NAL length size + SPS/PPS.
+priv fn parse_avcc(data: [u8], start: u64, end: u64, mut tr: Mp4Track) {
+    if start + 7u64 > end { return }
+    let len_minus_one = (data[start + 4u64] & 0x03u8).to_u64()
+    tr.nal_len_size = len_minus_one + 1u64
+    let num_sps = (data[start + 5u64] & 0x1fu8).to_u64()
+    let p = start + 6u64
+    for _ in 0u64..num_sps {
+        if p + 2u64 > end { return }
+        let n = read_u16_be(data, p)
+        p = p + 2u64
+        if p + n > end { return }
+        let sps: Vec<u8> = Vec.with_capacity(n)
+        for k in 0u64..n { sps.push(data[p + k]) }
+        tr.sps_pps.push(move sps)
+        p = p + n
+    }
+    if p >= end { return }
+    let num_pps = data[p].to_u64()
+    p = p + 1u64
+    for _ in 0u64..num_pps {
+        if p + 2u64 > end { return }
+        let n = read_u16_be(data, p)
+        p = p + 2u64
+        if p + n > end { return }
+        let pps: Vec<u8> = Vec.with_capacity(n)
+        for k in 0u64..n { pps.push(data[p + k]) }
+        tr.sps_pps.push(move pps)
+        p = p + n
+    }
+}
+
+/// Extracts `AudioSpecificConfig` (tag 0x05) from an ISO-BMFF `esds` box.
+priv fn parse_esds(data: [u8], start: u64, end: u64, mut tr: Mp4Track) {
+    // FullBox: 4 bytes version+flags, then MPEG-4 descriptor tags
+    let p = start + 4u64
+    while p + 2u64 < end {
+        let tag = data[p]
+        p = p + 1u64
+        // Read variable-length MPEG-4 descriptor size
+        let sz: u64 = 0
+        for _ in 0u64..4u64 {
+            if p >= end { return }
+            let byte = data[p]
+            p = p + 1u64
+            sz = (sz << 7u64) | (byte & 0x7fu8).to_u64()
+            if (byte & 0x80u8) == 0u8 { break }
+        }
+        if tag == 0x03u8 {
+            // ES_Descriptor: skip 2-byte ES_ID + 1-byte flags (and optional fields)
+            if p + 3u64 > end { return }
+            let flags = data[p + 2u64]
+            p = p + 3u64
+            if (flags & 0x80u8) != 0u8 { p = p + 2u64 }
+            if (flags & 0x40u8) != 0u8 && p < end { p = p + 1u64 + data[p].to_u64() }
+            if (flags & 0x20u8) != 0u8 { p = p + 2u64 }
+        } else if tag == 0x04u8 {
+            // DecoderConfigDescriptor: skip 13 fixed header bytes
+            p = p + 13u64
+        } else if tag == 0x05u8 {
+            // DecoderSpecificInfo = AudioSpecificConfig
+            let take = std.num.min(sz, end - p)
+            let cfg: Vec<u8> = Vec.with_capacity(take)
+            for k in 0u64..take { cfg.push(data[p + k]) }
+            tr.aac_config = move cfg
+            return
+        } else {
+            p = p + sz
+        }
+    }
+}
+
+priv fn parse_stsd(data: [u8], start: u64, end: u64, mut tr: Mp4Track) {
+    if start + 8u64 > end { return }
+    let entry_count = read_u32_be(data, start + 4u64)
+    let p = start + 8u64
+    for _ in 0u64..entry_count {
+        let .Some(entry) = next_box(data, p, end) else { break }
+        // Video sample entry: avc1 / avc3
+        let is_avc1 = fourcc_eq(data, entry.type_pos, 0x61u8, 0x76u8, 0x63u8, 0x31u8)
+        let is_avc3 = fourcc_eq(data, entry.type_pos, 0x61u8, 0x76u8, 0x63u8, 0x33u8)
+        let is_mp4a = fourcc_eq(data, entry.type_pos, 0x6du8, 0x70u8, 0x34u8, 0x61u8)
+        if (is_avc1 || is_avc3) && entry.payload_start + 78u64 <= entry.end {
+            tr.kind = .VideoH264
+            tr.width = read_u16_be(data, entry.payload_start + 24u64)
+            tr.height = read_u16_be(data, entry.payload_start + 26u64)
+            let sub = entry.payload_start + 78u64
+            while sub < entry.end {
+                let .Some(b) = next_box(data, sub, entry.end) else { break }
+                if fourcc_eq(data, b.type_pos, 0x61u8, 0x76u8, 0x63u8, 0x43u8) {
+                    parse_avcc(data, b.payload_start, b.end, mut tr)
+                }
+                sub = b.end
+            }
+        } else if is_mp4a && entry.payload_start + 28u64 <= entry.end {
+            tr.kind = .AudioAac
+            tr.channels = read_u16_be(data, entry.payload_start + 16u64)
+            tr.sample_rate = read_u16_be(data, entry.payload_start + 24u64)
+            let sub = entry.payload_start + 28u64
+            while sub < entry.end {
+                let .Some(b) = next_box(data, sub, entry.end) else { break }
+                if fourcc_eq(data, b.type_pos, 0x65u8, 0x73u8, 0x64u8, 0x73u8) {
+                    parse_esds(data, b.payload_start, b.end, mut tr)
+                }
+                sub = b.end
+            }
+        }
+        p = entry.end
+    }
+}
+
+priv fn parse_stbl(data: [u8], start: u64, end: u64, mut tr: Mp4Track) {
+    let stts: Vec<SttsEntry> = []
+    let stsc: Vec<StscEntry> = []
+    let sizes: Vec<u64> = []
+    let chunk_offsets: Vec<u64> = []
+    let sync_samples: Vec<u64> = []
+    let ctts_offsets: Vec<i64> = []
+
+    let p = start
+    while p < end {
+        let .Some(b) = next_box(data, p, end) else { break }
+        if fourcc_eq(data, b.type_pos, 0x73u8, 0x74u8, 0x73u8, 0x64u8) {
+            // stsd
+            parse_stsd(data, b.payload_start, b.end, mut tr)
+        } else if fourcc_eq(data, b.type_pos, 0x73u8, 0x74u8, 0x74u8, 0x73u8) && b.payload_start + 8u64 <= b.end {
+            // stts
+            let cnt = read_u32_be(data, b.payload_start + 4u64)
+            let q = b.payload_start + 8u64
+            for _ in 0u64..cnt {
+                if q + 8u64 > b.end { break }
+                stts.push(SttsEntry { count: read_u32_be(data, q), delta: read_u32_be(data, q + 4u64) })
+                q = q + 8u64
+            }
+        } else if fourcc_eq(data, b.type_pos, 0x63u8, 0x74u8, 0x74u8, 0x73u8) && b.payload_start + 8u64 <= b.end {
+            // ctts
+            let cnt = read_u32_be(data, b.payload_start + 4u64)
+            let q = b.payload_start + 8u64
+            for _ in 0u64..cnt {
+                if q + 8u64 > b.end { break }
+                let sc = read_u32_be(data, q)
+                let off = read_u32_be(data, q + 4u64).to_i64()
+                for _ in 0u64..sc { ctts_offsets.push(off) }
+                q = q + 8u64
+            }
+        } else if fourcc_eq(data, b.type_pos, 0x73u8, 0x74u8, 0x73u8, 0x63u8) && b.payload_start + 8u64 <= b.end {
+            // stsc
+            let cnt = read_u32_be(data, b.payload_start + 4u64)
+            let q = b.payload_start + 8u64
+            for _ in 0u64..cnt {
+                if q + 12u64 > b.end { break }
+                stsc.push(StscEntry { first_chunk: read_u32_be(data, q), samples_per_chunk: read_u32_be(data, q + 4u64) })
+                q = q + 12u64
+            }
+        } else if fourcc_eq(data, b.type_pos, 0x73u8, 0x74u8, 0x73u8, 0x7au8) && b.payload_start + 12u64 <= b.end {
+            // stsz
+            let uniform = read_u32_be(data, b.payload_start + 4u64)
+            let cnt = read_u32_be(data, b.payload_start + 8u64)
+            if uniform > 0u64 {
+                for _ in 0u64..cnt { sizes.push(uniform) }
+            } else {
+                let q = b.payload_start + 12u64
+                for _ in 0u64..cnt {
+                    if q + 4u64 > b.end { break }
+                    sizes.push(read_u32_be(data, q))
+                    q = q + 4u64
+                }
+            }
+        } else if fourcc_eq(data, b.type_pos, 0x73u8, 0x74u8, 0x63u8, 0x6fu8) && b.payload_start + 8u64 <= b.end {
+            // stco (32-bit chunk offsets)
+            let cnt = read_u32_be(data, b.payload_start + 4u64)
+            let q = b.payload_start + 8u64
+            for _ in 0u64..cnt {
+                if q + 4u64 > b.end { break }
+                chunk_offsets.push(read_u32_be(data, q))
+                q = q + 4u64
+            }
+        } else if fourcc_eq(data, b.type_pos, 0x63u8, 0x6fu8, 0x36u8, 0x34u8) && b.payload_start + 8u64 <= b.end {
+            // co64 (64-bit chunk offsets)
+            let cnt = read_u32_be(data, b.payload_start + 4u64)
+            let q = b.payload_start + 8u64
+            for _ in 0u64..cnt {
+                if q + 8u64 > b.end { break }
+                chunk_offsets.push(read_u64_be(data, q))
+                q = q + 8u64
+            }
+        } else if fourcc_eq(data, b.type_pos, 0x73u8, 0x74u8, 0x73u8, 0x73u8) && b.payload_start + 8u64 <= b.end {
+            // stss (1-based sync sample / keyframe numbers)
+            let cnt = read_u32_be(data, b.payload_start + 4u64)
+            let q = b.payload_start + 8u64
+            for _ in 0u64..cnt {
+                if q + 4u64 > b.end { break }
+                sync_samples.push(read_u32_be(data, q))
+                q = q + 4u64
+            }
+        }
+        p = b.end
+    }
+
+    // Reconstruct full sample table (offset, size, dts, pts, is_keyframe)
+    let total_samples = sizes.len()
+    if total_samples == 0u64 || chunk_offsets.is_empty() { return }
+
+    // Pre-expand per-sample durations from stts
+    let durs: Vec<u64> = Vec.with_capacity(total_samples)
+    for e in stts {
+        for _ in 0u64..e.count {
+            if durs.len() < total_samples { durs.push(e.delta) }
+        }
+    }
+
+    let sample_idx: u64 = 0
+    let dts: u64 = 0
+    let sync_cursor: u64 = 0
+    let all_sync = sync_samples.is_empty()
+
+    for chunk_i in 0u64..chunk_offsets.len() {
+        let chunk_num = chunk_i + 1u64
+        let spc: u64 = 1
+        for se in stsc {
+            if se.first_chunk <= chunk_num {
+                spc = se.samples_per_chunk
+            }
+        }
+        let off = chunk_offsets[chunk_i]
+        for _ in 0u64..spc {
+            if sample_idx >= total_samples { break }
+            let sz = sizes[sample_idx]
+            let dur = if sample_idx < durs.len() { durs[sample_idx] } else { 1000u64 }
+            let cto = if sample_idx < ctts_offsets.len() { ctts_offsets[sample_idx] } else { 0i64 }
+            let pts_i = dts.to_i64() + cto
+            let pts = if pts_i > 0 { pts_i.to_u64() } else { 0u64 }
+
+            let is_key = all_sync
+            if !all_sync {
+                let s1 = sample_idx + 1u64
+                while sync_cursor < sync_samples.len() && sync_samples[sync_cursor] < s1 {
+                    sync_cursor = sync_cursor + 1u64
+                }
+                if sync_cursor < sync_samples.len() && sync_samples[sync_cursor] == s1 {
+                    is_key = true
+                }
+            }
+
+            tr.samples.push(Mp4Sample {
+                offset: off
+                size: sz
+                dts_ticks: dts
+                pts_ticks: pts
+                duration_ticks: dur
+                is_keyframe: is_key
+            })
+            off = off + sz
+            dts = dts + dur
+            sample_idx = sample_idx + 1u64
+        }
+    }
+}
+
+priv fn parse_trak(data: [u8], start: u64, end: u64) -> Mp4Track {
+    let tr = Mp4Track {}
+    let p = start
+    while p < end {
+        let .Some(b) = next_box(data, p, end) else { break }
+        if fourcc_eq(data, b.type_pos, 0x74u8, 0x6bu8, 0x68u8, 0x64u8) && b.payload_start + 20u64 <= b.end {
+            // tkhd -> track_id
+            let ver = data[b.payload_start]
+            if ver == 1u8 && b.payload_start + 24u64 <= b.end {
+                tr.track_id = read_u32_be(data, b.payload_start + 20u64)
+            } else {
+                tr.track_id = read_u32_be(data, b.payload_start + 12u64)
+            }
+        } else if fourcc_eq(data, b.type_pos, 0x6du8, 0x64u8, 0x69u8, 0x61u8) {
+            // mdia
+            let mp = b.payload_start
+            while mp < b.end {
+                let .Some(mb) = next_box(data, mp, b.end) else { break }
+                if fourcc_eq(data, mb.type_pos, 0x6du8, 0x64u8, 0x68u8, 0x64u8) && mb.payload_start + 20u64 <= mb.end {
+                    // mdhd
+                    let ver = data[mb.payload_start]
+                    if ver == 1u8 && mb.payload_start + 32u64 <= mb.end {
+                        tr.timescale = std.num.max(read_u32_be(data, mb.payload_start + 20u64), 1u64)
+                        tr.duration_ticks = read_u64_be(data, mb.payload_start + 24u64)
+                    } else {
+                        tr.timescale = std.num.max(read_u32_be(data, mb.payload_start + 12u64), 1u64)
+                        tr.duration_ticks = read_u32_be(data, mb.payload_start + 16u64)
+                    }
+                } else if fourcc_eq(data, mb.type_pos, 0x6du8, 0x69u8, 0x6eu8, 0x66u8) {
+                    // minf
+                    let ip = mb.payload_start
+                    while ip < mb.end {
+                        let .Some(ib) = next_box(data, ip, mb.end) else { break }
+                        if fourcc_eq(data, ib.type_pos, 0x73u8, 0x74u8, 0x62u8, 0x6cu8) {
+                            parse_stbl(data, ib.payload_start, ib.end, mut tr)
+                        }
+                        ip = ib.end
+                    }
+                }
+                mp = mb.end
+            }
+        }
+        p = b.end
+    }
+    tr.fps = tr.compute_fps()
+    tr
+}
+
+/// Parses a fragmented MP4 `moof` box (`traf` -> `tfhd` + `tfdt` + `trun`) and appends samples to matching tracks.
+priv fn parse_moof(data: [u8], moof_box_start: u64, payload_start: u64, end: u64, mut out: Mp4File) {
+    let p = payload_start
+    while p < end {
+        let .Some(b) = next_box(data, p, end) else { break }
+        if fourcc_eq(data, b.type_pos, 0x74u8, 0x72u8, 0x61u8, 0x66u8) {
+            let tid: u64 = 0
+            let base_data_off = moof_box_start
+            let def_dur: u64 = 1000
+            let def_size: u64 = 0
+            let base_dts: u64 = 0
+
+            let tp = b.payload_start
+            while tp < b.end {
+                let .Some(tb) = next_box(data, tp, b.end) else { break }
+                if fourcc_eq(data, tb.type_pos, 0x74u8, 0x66u8, 0x68u8, 0x64u8) && tb.payload_start + 8u64 <= tb.end {
+                    // tfhd
+                    let flags = read_u32_be(data, tb.payload_start) & 0xffffffu64
+                    tid = read_u32_be(data, tb.payload_start + 4u64)
+                    let q = tb.payload_start + 8u64
+                    if (flags & 0x01u64) != 0u64 && q + 8u64 <= tb.end {
+                        base_data_off = read_u64_be(data, q)
+                        q = q + 8u64
+                    }
+                    if (flags & 0x02u64) != 0u64 { q = q + 4u64 }
+                    if (flags & 0x08u64) != 0u64 && q + 4u64 <= tb.end {
+                        def_dur = read_u32_be(data, q)
+                        q = q + 4u64
+                    }
+                    if (flags & 0x10u64) != 0u64 && q + 4u64 <= tb.end {
+                        def_size = read_u32_be(data, q)
+                    }
+                } else if fourcc_eq(data, tb.type_pos, 0x74u8, 0x66u8, 0x64u8, 0x74u8) && tb.payload_start + 8u64 <= tb.end {
+                    // tfdt
+                    let ver = data[tb.payload_start]
+                    if ver == 1u8 && tb.payload_start + 12u64 <= tb.end {
+                        base_dts = read_u64_be(data, tb.payload_start + 4u64)
+                    } else {
+                        base_dts = read_u32_be(data, tb.payload_start + 4u64)
+                    }
+                } else if fourcc_eq(data, tb.type_pos, 0x74u8, 0x72u8, 0x75u8, 0x6eu8) && tb.payload_start + 8u64 <= tb.end {
+                    // trun
+                    let flags = read_u32_be(data, tb.payload_start) & 0xffffffu64
+                    let count = read_u32_be(data, tb.payload_start + 4u64)
+                    let q = tb.payload_start + 8u64
+                    let data_off: i64 = 0
+                    if (flags & 0x001u64) != 0u64 && q + 4u64 <= tb.end {
+                        let raw_do = read_u32_be(data, q)
+                        data_off = if raw_do >= 0x80000000u64 { raw_do.to_i64() - 0x100000000 } else { raw_do.to_i64() }
+                        q = q + 4u64
+                    }
+                    let first_flags: u64 = 0
+                    let has_first_flags = (flags & 0x004u64) != 0u64
+                    if has_first_flags && q + 4u64 <= tb.end {
+                        first_flags = read_u32_be(data, q)
+                        q = q + 4u64
+                    }
+                    let cur_off_i = base_data_off.to_i64() + data_off
+                    let cur_off = if cur_off_i > 0 { cur_off_i.to_u64() } else { 0u64 }
+                    let cur_dts = base_dts
+                    let frag_samples: Vec<Mp4Sample> = Vec.with_capacity(count)
+                    for si in 0u64..count {
+                        let sdur = def_dur
+                        let ssz = def_size
+                        let sflags: u64 = if si == 0u64 && has_first_flags { first_flags } else { 0u64 }
+                        let scto: i64 = 0
+                        if (flags & 0x100u64) != 0u64 && q + 4u64 <= tb.end { sdur = read_u32_be(data, q); q = q + 4u64 }
+                        if (flags & 0x200u64) != 0u64 && q + 4u64 <= tb.end { ssz = read_u32_be(data, q); q = q + 4u64 }
+                        if (flags & 0x400u64) != 0u64 && q + 4u64 <= tb.end { sflags = read_u32_be(data, q); q = q + 4u64 }
+                        if (flags & 0x800u64) != 0u64 && q + 4u64 <= tb.end { scto = read_u32_be(data, q).to_i64(); q = q + 4u64 }
+                        let is_key = si == 0u64 || ((sflags & 0x00010000u64) == 0u64 && (sflags & 0x02000000u64) != 0u64)
+                        let pts_i = cur_dts.to_i64() + scto
+                        frag_samples.push(Mp4Sample {
+                            offset: cur_off
+                            size: ssz
+                            dts_ticks: cur_dts
+                            pts_ticks: if pts_i > 0 { pts_i.to_u64() } else { 0u64 }
+                            duration_ticks: sdur
+                            is_keyframe: is_key
+                        })
+                        cur_off = cur_off + ssz
+                        cur_dts = cur_dts + sdur
+                    }
+                    let vt_opt = std.mem.replace(mut out.video_track, .None)
+                    if vt_opt is .Some(vt) {
+                        if vt.track_id == tid {
+                            for s in move frag_samples { vt.samples.push(s) }
+                            vt.fps = vt.compute_fps()
+                            out.video_track = .Some(move vt)
+                        } else {
+                            out.video_track = .Some(move vt)
+                            let at_opt = std.mem.replace(mut out.audio_track, .None)
+                            if at_opt is .Some(at) {
+                                if at.track_id == tid {
+                                    for s in move frag_samples { at.samples.push(s) }
+                                }
+                                out.audio_track = .Some(move at)
+                            }
+                        }
+                    } else {
+                        let at_opt = std.mem.replace(mut out.audio_track, .None)
+                        if at_opt is .Some(at) {
+                            if at.track_id == tid {
+                                for s in move frag_samples { at.samples.push(s) }
+                            }
+                            out.audio_track = .Some(move at)
+                        }
+                    }
+                }
+                tp = tb.end
+            }
+        }
+        p = b.end
+    }
+}
+
+/// Parses an ISO-BMFF `.mp4`/`.mov` (including fragmented `moof`/`traf`/`trun`) byte buffer in 100% Pure Blood.
+pub fn parse_mp4(data: [u8]) -> Option<Mp4File> {
+    let out = Mp4File {}
+    let found_moov = false
+    let p: u64 = 0
+    while p < data.len() {
+        let .Some(b) = next_box(data, p, data.len()) else { break }
+        if fourcc_eq(data, b.type_pos, 0x6du8, 0x6fu8, 0x6fu8, 0x76u8) {
+            // moov
+            found_moov = true
+            let mp = b.payload_start
+            while mp < b.end {
+                let .Some(mb) = next_box(data, mp, b.end) else { break }
+                if fourcc_eq(data, mb.type_pos, 0x6du8, 0x76u8, 0x68u8, 0x64u8) && mb.payload_start + 20u64 <= mb.end {
+                    let ver = data[mb.payload_start]
+                    if ver == 1u8 && mb.payload_start + 32u64 <= mb.end {
+                        let ts = std.num.max(read_u32_be(data, mb.payload_start + 20u64), 1u64)
+                        let dur = read_u64_be(data, mb.payload_start + 24u64)
+                        out.duration_ms = (dur * 1000u64) / ts
+                    } else {
+                        let ts = std.num.max(read_u32_be(data, mb.payload_start + 12u64), 1u64)
+                        let dur = read_u32_be(data, mb.payload_start + 16u64)
+                        out.duration_ms = (dur * 1000u64) / ts
+                    }
+                } else if fourcc_eq(data, mb.type_pos, 0x74u8, 0x72u8, 0x61u8, 0x6bu8) {
+                    let tr = parse_trak(data, mb.payload_start, mb.end)
+                    if tr.kind == .VideoH264 && out.video_track.is_none() {
+                        out.video_track = .Some(move tr)
+                    } else if tr.kind == .AudioAac && out.audio_track.is_none() {
+                        out.audio_track = .Some(move tr)
+                    }
+                }
+                mp = mb.end
+            }
+        } else if fourcc_eq(data, b.type_pos, 0x6du8, 0x6fu8, 0x6fu8, 0x66u8) {
+            // Fragmented MP4 moof box
+            parse_moof(data, p, b.payload_start, b.end, mut out)
+        }
+        p = b.end
+    }
+    if found_moov {
+        if out.duration_ms == 0u64 {
+            if out.video_track is .Some(vt) && !vt.samples.is_empty() && vt.timescale > 0u64 {
+                let last = vt.samples[vt.samples.len() - 1u64]
+                out.duration_ms = ((last.dts_ticks + last.duration_ticks) * 1000u64) / vt.timescale
+            }
+        }
+        .Some(move out)
+    } else {
+        .None
+    }
+}
+
+/// M3 GOP Seeker: binary-searches `tr.samples` for `target_ms` and returns `(keyframe_idx, target_idx)`.
+pub fn Mp4Track.find_gop_range(tr: Mp4Track, target_ms: u64) -> Option<(u64, u64)> {
+    let n = tr.samples.len()
+    if n == 0u64 { return .None }
+    let target_ticks = (target_ms * tr.timescale) / 1000u64
+
+    // Binary search for largest sample with dts_ticks <= target_ticks
+    let lo: u64 = 0
+    let hi = n - 1u64
+    let best: u64 = 0
+    while lo <= hi {
+        let mid = lo + (hi - lo) / 2u64
+        if tr.samples[mid].dts_ticks <= target_ticks {
+            best = mid
+            lo = mid + 1u64
+        } else {
+            if mid == 0u64 { break }
+            hi = mid - 1u64
+        }
+    }
+
+    // Walk backward from `best` to nearest sync keyframe (`stss`)
+    let key = best
+    while key > 0u64 && !tr.samples[key].is_keyframe {
+        key = key - 1u64
+    }
+    .Some((key, best))
+}
+
+/// Decodes a single H.264 video frame at `target_ms` from an `.mp4` buffer using `angiogram.h264` + GOP seeking.
+pub fn decode_mp4_video_at(data: [u8], tr: Mp4Track, target_ms: u64) -> Option<RgbaFrame> {
+    let .Some((key_idx, target_idx)) = tr.find_gop_range(target_ms) else { return .None }
+    let dec = angiogram.h264.decoder()
+    for hdr in tr.sps_pps {
+        dec.decode_part(hdr.view_of(), 0u64)
+    }
+    let pic = angiogram.h264.Picture {}
+    let last_frame: Option<RgbaFrame> = .None
+    let nls = std.num.clamp(tr.nal_len_size, 1u64, 4u64)
+
+    for si in key_idx..=target_idx {
+        let smp = tr.samples[si]
+        let s_end = smp.offset + smp.size
+        if s_end > data.len() { continue }
+        let p = smp.offset
+        while p + nls <= s_end {
+            let nal_len: u64 = 0
+            for k in 0u64..nls {
+                nal_len = (nal_len << 8u64) | data[p + k].to_u64()
+            }
+            p = p + nls
+            if nal_len == 0u64 || p + nal_len > s_end { break }
+            dec.decode_part(data[p..(p + nal_len)], smp.pts_ticks)
+            p = p + nal_len
+        }
+        while dec.picture(mut pic).is_some() {
+            if pic.w > 0u64 && pic.h > 0u64 {
+                last_frame = .Some(yuv420_to_rgba(pic.w, pic.h, pic.y, pic.u, pic.v))
+            }
+        }
+    }
+    dec.end()
+    while dec.picture(mut pic).is_some() {
+        if pic.w > 0u64 && pic.h > 0u64 {
+            last_frame = .Some(yuv420_to_rgba(pic.w, pic.h, pic.y, pic.u, pic.v))
+        }
+    }
+    last_frame
+}
+
+/// Decodes all AAC packets in an `.mp4` audio track using Pure-Blood `korotkoff.aac.decoder`.
+pub fn decode_mp4_aac_audio(data: [u8], tr: Mp4Track) -> Option<AudioBuffer> {
+    if tr.aac_config.is_empty() { return .None }
+    let dec = try { korotkoff.aac.decoder(tr.aac_config.view_of())? } catch { korotkoff.pcm.Error { .. } => return .None }
+    let samples: Vec<f32> = []
+    for smp in tr.samples {
+        let s_end = smp.offset + smp.size
+        if s_end <= data.len() {
+            let _ = dec.feed(data[smp.offset..s_end], mut samples)
+        }
+    }
+    let rate = if dec.info.format.rate > 0u32 { dec.info.format.rate.to_u64() } else { tr.sample_rate }
+    let ch = if dec.info.format.channels > 0u32 { dec.info.format.channels.to_u64() } else { tr.channels }
+    .Some(AudioBuffer { sample_rate: rate, channels: ch, samples: move samples })
+}

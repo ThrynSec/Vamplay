@@ -1,0 +1,13 @@
+/// Bloodshot Studio AI: Pure-Blood ML services (BloodSpark SmartFocus + needs/provide contracts for future GPU ML).
+Package {
+    name: "bs_ai"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "bs_core", source: .Path { path: "../core" } }
+        Dep {
+            name: "bloodspark"
+            source: .Git { url: "https://github.com/gl00mt1t4n/bloodspark", tag: "v0.1.2" }
+            caps: [.Fs, .Random]
+        }
+    ]
+}

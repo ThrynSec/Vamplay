@@ -1,0 +1,177 @@
+namespace bs_media
+
+/// Pure-Blood linear-interpolated audio resampler & channel converter (M4).
+/// Converts any decoded sample rate (e.g. 44.1kHz, 22.05kHz, 96kHz) and channel count
+/// (mono/stereo/multi) to the project's target interleaved stereo format.
+pub fn resample_interleaved(buf: AudioBuffer, target_rate: u64, target_channels: u64) -> AudioBuffer {
+    let src_rate = if buf.sample_rate > 0u64 { buf.sample_rate } else { 48000u64 }
+    let src_ch = if buf.channels > 0u64 { buf.channels } else { 2u64 }
+    let dst_rate = if target_rate > 0u64 { target_rate } else { 48000u64 }
+    let dst_ch = std.num.clamp(target_channels, 1u64, 2u64)
+
+    let src_frames = buf.samples.len() / src_ch
+    if src_frames == 0u64 {
+        return AudioBuffer { sample_rate: dst_rate, channels: dst_ch, samples: [] }
+    }
+    if src_rate == dst_rate && src_ch == dst_ch {
+        return buf.clone()
+    }
+
+    let dst_frames = std.num.max((src_frames * dst_rate) / src_rate, 1u64)
+    let out: Vec<f32> = Vec.with_capacity(dst_frames * dst_ch)
+    let step = src_rate.to_f64() / dst_rate.to_f64()
+
+    for df in 0u64..dst_frames {
+        let pos = df.to_f64() * step
+        let i0 = std.num.min(pos.to_u64(), src_frames - 1u64)
+        let i1 = std.num.min(i0 + 1u64, src_frames - 1u64)
+        let frac = (pos - i0.to_f64()).to_f32()
+        let inv = 1.0f32 - frac
+
+        let l0 = buf.samples[i0 * src_ch]
+        let l1 = buf.samples[i1 * src_ch]
+        let l = l0 * inv + l1 * frac
+
+        if dst_ch == 1u64 {
+            out.push(l)
+        } else {
+            let r = if src_ch >= 2u64 {
+                let r0 = buf.samples[i0 * src_ch + 1u64]
+                let r1 = buf.samples[i1 * src_ch + 1u64]
+                r0 * inv + r1 * frac
+            } else {
+                l
+            }
+            out.push(l)
+            out.push(r)
+        }
+    }
+    AudioBuffer { sample_rate: dst_rate, channels: dst_ch, samples: move out }
+}
+
+priv fn db_to_linear(db: f64) -> f32 {
+    if db <= -60.0 { return 0.0f32 }
+    std.f64.pow(10.0, db / 20.0).to_f32()
+}
+
+/// Real-time multi-track audio mixer (M4): renders `num_frames` stereo `f32` frames starting at `start_ms`,
+/// honoring Track Mute, Track Solo, Clip Gain (dB), and edge fades, and returns 5-band live RMS levels.
+pub fn mix_audio_window(
+    project: bs_core.Project,
+    cache: MediaCache,
+    start_ms: u64,
+    num_frames: u64,
+    target_rate: u64
+) -> (Vec<f32>, [f32; 5]) {
+    let rate = if target_rate > 0u64 { target_rate } else { 48000u64 }
+    let out: Vec<f32> = Vec.filled(num_frames * 2u64, 0.0f32)
+    let .Some(ci) = project.active_comp_index() else {
+        return (move out, [0.0f32; 5])
+    }
+    let comp = project.compositions[ci]
+    let any_solo = false
+    for tr in comp.tracks {
+        if tr.solo { any_solo = true }
+    }
+
+    let win_start_frame = (start_ms * rate) / 1000u64
+    let win_end_frame = win_start_frame + num_frames
+
+    for tr in comp.tracks {
+        if tr.muted { continue }
+        if any_solo && !tr.solo { continue }
+        for clip in tr.clips {
+            if clip.audio_muted { continue }
+            let clip_end = clip.start_ms + clip.duration_ms
+            let clip_start_frame = (clip.start_ms * rate) / 1000u64
+            let clip_end_frame = (clip_end * rate) / 1000u64
+            if clip_end_frame <= win_start_frame || clip_start_frame >= win_end_frame { continue }
+
+            let gain = db_to_linear(clip.audio_gain_db)
+            let fade_frames = std.num.max((10u64 * rate) / 1000u64, 1u64) // 10ms anti-click edge fade
+            let asset_ids: Vec<u64> = []
+            match clip.kind {
+                .Media { asset_id } => asset_ids.push(asset_id)
+                .RevPackage(rev) => {
+                    if rev.sys_audio_asset_id is .Some(a) { asset_ids.push(a) }
+                    if rev.mic_audio_asset_id is .Some(a) { asset_ids.push(a) }
+                    if asset_ids.is_empty() {
+                        if rev.screen_asset_id is .Some(a) { asset_ids.push(a) }
+                    }
+                }
+                _ => {}
+            }
+
+            for aid in asset_ids {
+                for entry in cache.entries {
+                    if entry.asset_id != aid { continue }
+                    let .Some(ab) = entry.audio else { continue }
+                    if ab.channels == 0u64 || ab.sample_rate == 0u64 { continue }
+                    let total_src = ab.samples.len() / ab.channels
+                    if total_src == 0u64 { continue }
+                    let src_in_frame = (clip.source_in_ms * ab.sample_rate) / 1000u64
+                    let rate_ratio: f64 = ab.sample_rate.to_f64() / rate.to_f64()
+                    let same_rate = ab.sample_rate == rate
+
+                    let f_begin = if clip_start_frame > win_start_frame { clip_start_frame - win_start_frame } else { 0u64 }
+                    let f_end = std.num.min(if clip_end_frame > win_start_frame { clip_end_frame - win_start_frame } else { 0u64 }, num_frames)
+
+                    for fi in f_begin..f_end {
+                        let abs_f = win_start_frame + fi
+                        let local_f = abs_f - clip_start_frame
+                        let rem_f = clip_end_frame - abs_f
+
+                        let fade: f32 = if local_f < fade_frames {
+                            local_f.to_f32() / fade_frames.to_f32()
+                        } else if rem_f < fade_frames {
+                            rem_f.to_f32() / fade_frames.to_f32()
+                        } else {
+                            1.0f32
+                        }
+                        let g = gain * fade
+
+                        let (l, r): (f32, f32) = if same_rate {
+                            let idx = src_in_frame + local_f
+                            if idx >= total_src { continue }
+                            let sl = ab.samples[idx * ab.channels]
+                            let sr = if ab.channels > 1u64 { ab.samples[idx * ab.channels + 1u64] } else { sl }
+                            (sl, sr)
+                        } else {
+                            let pos = src_in_frame.to_f64() + local_f.to_f64() * rate_ratio
+                            let i0 = pos.to_u64()
+                            if i0 >= total_src { continue }
+                            let i1 = std.num.min(i0 + 1u64, total_src - 1u64)
+                            let frac = (pos - i0.to_f64()).to_f32()
+                            let inv = 1.0f32 - frac
+                            let sl = ab.samples[i0 * ab.channels] * inv + ab.samples[i1 * ab.channels] * frac
+                            let sr = if ab.channels > 1u64 {
+                                ab.samples[i0 * ab.channels + 1u64] * inv + ab.samples[i1 * ab.channels + 1u64] * frac
+                            } else {
+                                sl
+                            }
+                            (sl, sr)
+                        }
+                        out[fi * 2u64] = std.num.clamp(out[fi * 2u64] + l * g, -1.0f32, 1.0f32)
+                        out[fi * 2u64 + 1u64] = std.num.clamp(out[fi * 2u64 + 1u64] + r * g, -1.0f32, 1.0f32)
+                    }
+                }
+            }
+        }
+    }
+
+    // Compute 5-band live visual level meter from mixed output
+    let bars: [f32; 5] = [0.0f32; 5]
+    let chunk = std.num.max(num_frames / 5u64, 1u64)
+    for b in 0u64..5u64 {
+        let f0 = b * chunk
+        let f1 = std.num.min(f0 + chunk, num_frames)
+        let peak: f32 = 0.0f32
+        for f in f0..f1 {
+            let s = out[f * 2u64]
+            let a = if s < 0.0f32 { -s } else { s }
+            if a > peak { peak = a }
+        }
+        bars[b] = std.num.clamp(peak * 1.4f32, 0.05f32, 1.0f32)
+    }
+    (move out, bars)
+}

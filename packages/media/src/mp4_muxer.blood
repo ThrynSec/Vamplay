@@ -1,0 +1,193 @@
+namespace bs_media
+
+// M13: 100% Pure-Blood ISO-BMFF `.mp4` Muxer (`faststart` layout: `ftyp` -> `moov` -> `mdat`).
+// Muxes Korotkoff AAC packets (with `esds` AudioSpecificConfig) into a standards-compliant
+// ISO-BMFF container playable in VLC, Windows Media Player, macOS QuickTime, and browsers.
+
+priv fn wrap_box(fourcc: str, payload: [u8]) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(8u64 + payload.len())
+    b.push_u32_be((8u64 + payload.len()).to_u32())
+    b.push_str(fourcc)
+    b.push_bytes(payload)
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn build_esds_box(asc: [u8]) -> Vec<u8> {
+    // FullBox(4) + ES_Descr(tag 0x03) -> DecConfigDescr(tag 0x04) -> DecSpecificInfo(tag 0x05, asc) + SLConfig(0x06)
+    let dsi_len = asc.len()
+    let dec_cfg_len = 13u64 + 2u64 + dsi_len
+    let es_len = 3u64 + 2u64 + dec_cfg_len + 3u64
+    let b = std.bytes.Bytes.new()
+    b.push_u32_be(0u32) // version + flags
+    // ES_Descriptor
+    b.push_byte(0x03u8)
+    b.push_byte(es_len.to_u8())
+    b.push_u16_be(1u16) // ES_ID
+    b.push_byte(0u8)    // flags
+    // DecoderConfigDescriptor
+    b.push_byte(0x04u8)
+    b.push_byte(dec_cfg_len.to_u8())
+    b.push_byte(0x40u8) // MPEG-4 Audio
+    b.push_byte(0x15u8) // Audio stream
+    b.push_bytes([0u8, 0u8, 0u8]) // bufferSizeDB
+    b.push_u32_be(160000u32) // maxBitrate
+    b.push_u32_be(160000u32) // avgBitrate
+    // DecoderSpecificInfo (AudioSpecificConfig)
+    b.push_byte(0x05u8)
+    b.push_byte(dsi_len.to_u8())
+    b.push_bytes(asc)
+    // SLConfigDescriptor
+    b.push_bytes([0x06u8, 0x01u8, 0x02u8])
+    wrap_box("esds", b.view_of())
+}
+
+priv fn build_moov_aac(
+    dur_ms: u64,
+    rate: u32,
+    ch: u32,
+    total_ticks: u64,
+    asc: [u8],
+    pkt_sizes: [u32],
+    mdat_data_off: u32
+) -> Vec<u8> {
+    let num_pkts = pkt_sizes.len()
+    let mvhd = std.bytes.Bytes.new()
+    for _ in 0u64..12u64 { mvhd.push_byte(0u8) }
+    mvhd.push_u32_be(1000u32)
+    mvhd.push_u32_be(dur_ms.to_u32())
+    mvhd.push_u32_be(0x00010000u32)
+    mvhd.push_u16_be(0x0100u16)
+    for _ in 0u64..10u64 { mvhd.push_byte(0u8) }
+    mvhd.push_u32_be(0x00010000u32); mvhd.push_u32_be(0u32); mvhd.push_u32_be(0u32)
+    mvhd.push_u32_be(0u32); mvhd.push_u32_be(0x00010000u32); mvhd.push_u32_be(0u32)
+    mvhd.push_u32_be(0u32); mvhd.push_u32_be(0u32); mvhd.push_u32_be(0x40000000u32)
+    for _ in 0u64..24u64 { mvhd.push_byte(0u8) }
+    mvhd.push_u32_be(2u32)
+    let mvhd_box = wrap_box("mvhd", mvhd.view_of())
+
+    let tkhd = std.bytes.Bytes.new()
+    tkhd.push_u32_be(0x00000003u32)
+    tkhd.push_u32_be(0u32); tkhd.push_u32_be(0u32)
+    tkhd.push_u32_be(1u32)
+    tkhd.push_u32_be(0u32)
+    tkhd.push_u32_be(dur_ms.to_u32())
+    for _ in 0u64..12u64 { tkhd.push_byte(0u8) }
+    tkhd.push_u16_be(0x0100u16); tkhd.push_u16_be(0u16)
+    tkhd.push_u32_be(0x00010000u32); tkhd.push_u32_be(0u32); tkhd.push_u32_be(0u32)
+    tkhd.push_u32_be(0u32); tkhd.push_u32_be(0x00010000u32); tkhd.push_u32_be(0u32)
+    tkhd.push_u32_be(0u32); tkhd.push_u32_be(0u32); tkhd.push_u32_be(0x40000000u32)
+    tkhd.push_u32_be(0u32); tkhd.push_u32_be(0u32)
+    let tkhd_box = wrap_box("tkhd", tkhd.view_of())
+
+    let mdhd = std.bytes.Bytes.new()
+    for _ in 0u64..12u64 { mdhd.push_byte(0u8) }
+    mdhd.push_u32_be(rate)
+    mdhd.push_u32_be(total_ticks.to_u32())
+    mdhd.push_u16_be(0x55c4u16); mdhd.push_u16_be(0u16)
+    let mdhd_box = wrap_box("mdhd", mdhd.view_of())
+
+    let hdlr = std.bytes.Bytes.new()
+    hdlr.push_u32_be(0u32); hdlr.push_u32_be(0u32)
+    hdlr.push_str("soun")
+    for _ in 0u64..12u64 { hdlr.push_byte(0u8) }
+    hdlr.push_str("Bloodshot Audio")
+    hdlr.push_byte(0u8)
+    let hdlr_box = wrap_box("hdlr", hdlr.view_of())
+
+    let smhd = std.bytes.Bytes.new()
+    smhd.push_u32_be(0u32); smhd.push_u32_be(0u32)
+    let smhd_box = wrap_box("smhd", smhd.view_of())
+
+    let url_box = wrap_box("url ", [0u8, 0u8, 0u8, 1u8])
+    let dref_p = std.bytes.Bytes.new()
+    dref_p.push_u32_be(0u32); dref_p.push_u32_be(1u32); dref_p.push_bytes(url_box.view_of())
+    let dinf_box = wrap_box("dinf", wrap_box("dref", dref_p.view_of()).view_of())
+
+    let mp4a = std.bytes.Bytes.new()
+    for _ in 0u64..6u64 { mp4a.push_byte(0u8) }
+    mp4a.push_u16_be(1u16)
+    for _ in 0u64..8u64 { mp4a.push_byte(0u8) }
+    mp4a.push_u16_be(ch.to_u16())
+    mp4a.push_u16_be(16u16)
+    mp4a.push_u32_be(0u32)
+    mp4a.push_u16_be(rate.to_u16()); mp4a.push_u16_be(0u16)
+    let esds_box = build_esds_box(asc)
+    mp4a.push_bytes(esds_box.view_of())
+    let stsd_p = std.bytes.Bytes.new()
+    stsd_p.push_u32_be(0u32); stsd_p.push_u32_be(1u32)
+    stsd_p.push_bytes(wrap_box("mp4a", mp4a.view_of()).view_of())
+    let stsd_box = wrap_box("stsd", stsd_p.view_of())
+
+    let stts_p = std.bytes.Bytes.new()
+    stts_p.push_u32_be(0u32); stts_p.push_u32_be(1u32)
+    stts_p.push_u32_be(num_pkts.to_u32()); stts_p.push_u32_be(1024u32)
+    let stts_box = wrap_box("stts", stts_p.view_of())
+
+    let stsc_p = std.bytes.Bytes.new()
+    stsc_p.push_u32_be(0u32); stsc_p.push_u32_be(1u32)
+    stsc_p.push_u32_be(1u32); stsc_p.push_u32_be(num_pkts.to_u32()); stsc_p.push_u32_be(1u32)
+    let stsc_box = wrap_box("stsc", stsc_p.view_of())
+
+    let stsz_p = std.bytes.Bytes.new()
+    stsz_p.push_u32_be(0u32); stsz_p.push_u32_be(0u32); stsz_p.push_u32_be(num_pkts.to_u32())
+    for psz in pkt_sizes { stsz_p.push_u32_be(psz) }
+    let stsz_box = wrap_box("stsz", stsz_p.view_of())
+
+    let stco_p = std.bytes.Bytes.new()
+    stco_p.push_u32_be(0u32); stco_p.push_u32_be(1u32); stco_p.push_u32_be(mdat_data_off)
+    let stco_box = wrap_box("stco", stco_p.view_of())
+
+    let stbl = std.bytes.Bytes.new()
+    stbl.push_bytes(stsd_box.view_of()); stbl.push_bytes(stts_box.view_of())
+    stbl.push_bytes(stsc_box.view_of()); stbl.push_bytes(stsz_box.view_of()); stbl.push_bytes(stco_box.view_of())
+    let minf = std.bytes.Bytes.new()
+    minf.push_bytes(smhd_box.view_of()); minf.push_bytes(dinf_box.view_of())
+    minf.push_bytes(wrap_box("stbl", stbl.view_of()).view_of())
+    let mdia = std.bytes.Bytes.new()
+    mdia.push_bytes(mdhd_box.view_of()); mdia.push_bytes(hdlr_box.view_of())
+    mdia.push_bytes(wrap_box("minf", minf.view_of()).view_of())
+    let trak = std.bytes.Bytes.new()
+    trak.push_bytes(tkhd_box.view_of()); trak.push_bytes(wrap_box("mdia", mdia.view_of()).view_of())
+    let moov = std.bytes.Bytes.new()
+    moov.push_bytes(mvhd_box.view_of()); moov.push_bytes(wrap_box("trak", trak.view_of()).view_of())
+    wrap_box("moov", moov.view_of())
+}
+
+/// Muxes an `AudioBuffer` into a `faststart` ISO-BMFF `.mp4` container using `korotkoff.aac.encoder`.
+pub fn mux_aac_mp4(buf: AudioBuffer, bitrate_bps: u32) -> Vec<u8> fails { korotkoff.pcm.Error } {
+    let ch = std.num.clamp(buf.channels, 1u64, 2u64).to_u32()
+    let rate = if buf.sample_rate > 0u64 { buf.sample_rate.to_u32() } else { 48000u32 }
+    let enc = korotkoff.aac.encoder(rate, ch, bitrate_bps)?
+    let packets: Vec<std.bytes.Bytes> = []
+    enc.feed(buf.samples, mut packets)
+    enc.finish(mut packets)
+
+    let asc = enc.setup
+    let num_pkts = packets.len()
+    let total_ticks = num_pkts * 1024u64
+    let dur_ms = if rate > 0u32 { (total_ticks * 1000u64) / rate.to_u64() } else { 1000u64 }
+
+    let ftyp_p = std.bytes.Bytes.new()
+    ftyp_p.push_str("isom")
+    ftyp_p.push_u32_be(512u32)
+    ftyp_p.push_str("isomiso2mp41")
+    let ftyp_box = wrap_box("ftyp", ftyp_p.view_of())
+
+    let mdat_p = std.bytes.Bytes.new()
+    let pkt_sizes: Vec<u32> = Vec.with_capacity(num_pkts)
+    for pkt in packets {
+        pkt_sizes.push(pkt.len().to_u32())
+        mdat_p.push_bytes(pkt.view_of())
+    }
+    let mdat_box = wrap_box("mdat", mdat_p.view_of())
+
+    let probe_moov = build_moov_aac(dur_ms, rate, ch, total_ticks, asc, pkt_sizes.view_of(), 0u32)
+    let mdat_payload_off = (ftyp_box.len() + probe_moov.len() + 8u64).to_u32()
+    let final_moov = build_moov_aac(dur_ms, rate, ch, total_ticks, asc, pkt_sizes.view_of(), mdat_payload_off)
+
+    let out = std.bytes.Bytes.with_capacity(ftyp_box.len() + final_moov.len() + mdat_box.len())
+    out.push_bytes(ftyp_box.view_of())
+    out.push_bytes(final_moov.view_of())
+    out.push_bytes(mdat_box.view_of())
+    std.bytes.Bytes.into_vec(move out)
+}

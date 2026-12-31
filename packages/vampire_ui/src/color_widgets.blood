@@ -1,0 +1,247 @@
+/// Vampire BloodUI — GPU-vector Color Widgets for Blood 0.0.25 (`ui.canvas`).
+///
+/// Every widget is carefully budgeted to stay well under Blood's `CTX_TRIS = 128`
+/// per-canvas triangle cap (e.g., Color Wheel = 72 ring tris + 32 SV square tris = 104 <= 128).
+namespace vampire_ui
+
+pub const WHEEL_SIZE: f32 = 160.0f32
+pub const WHEEL_R_OUT: f32 = 76.0f32
+pub const WHEEL_R_IN: f32 = 58.0f32
+pub const WHEEL_SQ_HALF: f32 = 38.0f32
+pub const TAU_F32: f32 = 6.2831853f32
+
+/// Converts HSV (`h_deg` in 0..360, `s` in 0..1, `v` in 0..1) to sRGB `(u8, u8, u8)`.
+pub fn hsv_to_rgb_u8(h_deg: f32, s: f32, v: f32) -> (u8, u8, u8) {
+    let h0: f32 = h_deg - std.f32.floor(h_deg / 360.0f32) * 360.0f32
+    let c: f32 = v * s
+    let hp: f32 = h0 / 60.0f32
+    let sector: i32 = std.f32.floor(hp).to_i32()
+    let f: f32 = hp - sector.to_f32()
+    let x: f32 = c * (1.0f32 - std.f32.abs(f * 2.0f32 - 1.0f32))
+    let (r1, g1, b1): (f32, f32, f32) = match sector {
+        0 => (c, x, 0.0f32),
+        1 => (x, c, 0.0f32),
+        2 => (0.0f32, c, x),
+        3 => (0.0f32, x, c),
+        4 => (x, 0.0f32, c),
+        _ => (c, 0.0f32, x),
+    }
+    let m: f32 = v - c
+    let ru: i64 = ((r1 + m) * 255.0f32 + 0.5f32).to_i64()
+    let gu: i64 = ((g1 + m) * 255.0f32 + 0.5f32).to_i64()
+    let bu: i64 = ((b1 + m) * 255.0f32 + 0.5f32).to_i64()
+    let rc: u8 = if ru < 0i64 { 0u8 } else if ru > 255i64 { 255u8 } else { ru.to_u8() }
+    let gc: u8 = if gu < 0i64 { 0u8 } else if gu > 255i64 { 255u8 } else { gu.to_u8() }
+    let bc: u8 = if bu < 0i64 { 0u8 } else if bu > 255i64 { 255u8 } else { bu.to_u8() }
+    (rc, gc, bc)
+}
+
+/// Converts sRGB `(u8, u8, u8)` to HSV `(h_deg 0..360, s 0..1, v 0..1)`.
+pub fn rgb_u8_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let rf: f32 = r.to_u32().to_f32() / 255.0f32
+    let gf: f32 = g.to_u32().to_f32() / 255.0f32
+    let bf: f32 = b.to_u32().to_f32() / 255.0f32
+    let max_c: f32 = if rf >= gf && rf >= bf { rf } else if gf >= bf { gf } else { bf }
+    let min_c: f32 = if rf <= gf && rf <= bf { rf } else if gf <= bf { gf } else { bf }
+    let delta: f32 = max_c - min_c
+    let s: f32 = if max_c > 0.0001f32 { delta / max_c } else { 0.0f32 }
+    let h: f32 = if delta < 0.0001f32 {
+        0.0f32
+    } else if max_c == rf {
+        let t: f32 = 60.0f32 * ((gf - bf) / delta)
+        if t < 0.0f32 { t = t + 360.0f32 }
+        t
+    } else if max_c == gf {
+        60.0f32 * ((bf - rf) / delta + 2.0f32)
+    } else {
+        60.0f32 * ((rf - gf) / delta + 4.0f32)
+    }
+    (h, s, max_c)
+}
+
+/// Draws a 160x160 Affinity-style HSV Color Wheel with an inner Saturation-Value square.
+/// Uses 72 ring triangles + 32 SV grid triangles = 104 triangles (safely <= `CTX_TRIS = 128`).
+pub fn draw_color_wheel(mut c: ui.canvas.Ctx, hue_deg: f32, sat: f32, val: f32) {
+    let cx: f32 = WHEEL_SIZE * 0.5f32
+    let cy: f32 = WHEEL_SIZE * 0.5f32
+    let segs: u64 = 36u64
+    let step: f32 = TAU_F32 / segs.to_f32()
+    let deg_step: f32 = 360.0f32 / segs.to_f32()
+    for i in 0u64..segs {
+        let a0: f32 = i.to_f32() * step
+        let a1: f32 = (i + 1u64).to_f32() * step
+        let (r0, g0, b0) = hsv_to_rgb_u8(i.to_f32() * deg_step, 1.0f32, 1.0f32)
+        let (r1, g1, b1) = hsv_to_rgb_u8((i + 1u64).to_f32() * deg_step, 1.0f32, 1.0f32)
+        let ink0 = ui.Color.srgb(r0, g0, b0, 1.0)
+        let ink1 = ui.Color.srgb(r1, g1, b1, 1.0)
+        let p_in0 = ui.canvas.Pt.new(cx + std.f32.cos(a0) * WHEEL_R_IN, cy + std.f32.sin(a0) * WHEEL_R_IN)
+        let p_out0 = ui.canvas.Pt.new(cx + std.f32.cos(a0) * WHEEL_R_OUT, cy + std.f32.sin(a0) * WHEEL_R_OUT)
+        let p_out1 = ui.canvas.Pt.new(cx + std.f32.cos(a1) * WHEEL_R_OUT, cy + std.f32.sin(a1) * WHEEL_R_OUT)
+        let p_in1 = ui.canvas.Pt.new(cx + std.f32.cos(a1) * WHEEL_R_IN, cy + std.f32.sin(a1) * WHEEL_R_IN)
+        c.tri(p_in0, p_out0, p_out1, ink0, ink0, ink1, 0u32)
+        c.tri(p_in0, p_out1, p_in1, ink0, ink1, ink1, 0u32)
+    }
+
+    let x0: f32 = cx - WHEEL_SQ_HALF
+    let y0: f32 = cy - WHEEL_SQ_HALF
+    let sq_sz: f32 = WHEEL_SQ_HALF * 2.0f32
+    let cells: u64 = 4u64
+    let cell_w: f32 = sq_sz / cells.to_f32()
+    for gy in 0u64..cells {
+        let v0: f32 = 1.0f32 - gy.to_f32() / cells.to_f32()
+        let v1: f32 = 1.0f32 - (gy + 1u64).to_f32() / cells.to_f32()
+        let py0: f32 = y0 + gy.to_f32() * cell_w
+        let py1: f32 = y0 + (gy + 1u64).to_f32() * cell_w
+        for gx in 0u64..cells {
+            let s0: f32 = gx.to_f32() / cells.to_f32()
+            let s1: f32 = (gx + 1u64).to_f32() / cells.to_f32()
+            let px0: f32 = x0 + gx.to_f32() * cell_w
+            let px1: f32 = x0 + (gx + 1u64).to_f32() * cell_w
+            let (r00, g00, b00) = hsv_to_rgb_u8(hue_deg, s0, v0)
+            let (r10, g10, b10) = hsv_to_rgb_u8(hue_deg, s1, v0)
+            let (r11, g11, b11) = hsv_to_rgb_u8(hue_deg, s1, v1)
+            let (r01, g01, b01) = hsv_to_rgb_u8(hue_deg, s0, v1)
+            let c00 = ui.Color.srgb(r00, g00, b00, 1.0)
+            let c10 = ui.Color.srgb(r10, g10, b10, 1.0)
+            let c11 = ui.Color.srgb(r11, g11, b11, 1.0)
+            let c01 = ui.Color.srgb(r01, g01, b01, 1.0)
+            let p00 = ui.canvas.Pt.new(px0, py0)
+            let p10 = ui.canvas.Pt.new(px1, py0)
+            let p11 = ui.canvas.Pt.new(px1, py1)
+            let p01 = ui.canvas.Pt.new(px0, py1)
+            c.tri(p00, p10, p11, c00, c10, c11, 0u32)
+            c.tri(p00, p11, p01, c00, c11, c01, 0u32)
+        }
+    }
+    let sq_border = ui.canvas.StrokeStyle { width: 1.2f32, ink: ui.Color.from_rgb(0x111114u32, 0.9) }
+    let x1: f32 = x0 + sq_sz
+    let y1: f32 = y0 + sq_sz
+    c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y0), sq_border)
+    c.line(ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y1), sq_border)
+    c.line(ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, y1), sq_border)
+    c.line(ui.canvas.Pt.new(x0, y1), ui.canvas.Pt.new(x0, y0), sq_border)
+
+    let h_rad: f32 = hue_deg * (TAU_F32 / 360.0f32)
+    let r_mid: f32 = (WHEEL_R_IN + WHEEL_R_OUT) * 0.5f32
+    let hx: f32 = cx + std.f32.cos(h_rad) * r_mid
+    let hy: f32 = cy + std.f32.sin(h_rad) * r_mid
+    let dark_ring = ui.canvas.StrokeStyle { width: 2.5f32, ink: ui.Color.from_rgb(0x111114u32, 0.95) }
+    let white_ring = ui.canvas.StrokeStyle { width: 1.5f32, ink: ui.Color.from_rgb(0xffffffu32, 0.98) }
+    c.arc(ui.canvas.Pt.new(hx, hy), 6.2f32, 0.0f32, TAU_F32, dark_ring)
+    c.arc(ui.canvas.Pt.new(hx, hy), 5.0f32, 0.0f32, TAU_F32, white_ring)
+
+    let svx: f32 = x0 + sat * sq_sz
+    let svy: f32 = y0 + (1.0f32 - val) * sq_sz
+    c.arc(ui.canvas.Pt.new(svx, svy), 5.2f32, 0.0f32, TAU_F32, dark_ring)
+    c.arc(ui.canvas.Pt.new(svx, svy), 4.0f32, 0.0f32, TAU_F32, white_ring)
+}
+
+/// Draws a full rainbow Hue Spectrum Bar (12 Gouraud triangles) with a crisp white/dark handle.
+pub fn draw_hue_spectrum_bar(mut c: ui.canvas.Ctx, w: f32, h: f32, hue_deg: f32) {
+    let stops: [ui.Color; 7] = [
+        ui.Color.srgb(255u8, 0u8, 0u8, 1.0),
+        ui.Color.srgb(255u8, 255u8, 0u8, 1.0),
+        ui.Color.srgb(0u8, 255u8, 0u8, 1.0),
+        ui.Color.srgb(0u8, 255u8, 255u8, 1.0),
+        ui.Color.srgb(0u8, 0u8, 255u8, 1.0),
+        ui.Color.srgb(255u8, 0u8, 255u8, 1.0),
+        ui.Color.srgb(255u8, 0u8, 0u8, 1.0),
+    ]
+    let seg_w: f32 = w / 6.0f32
+    for i in 0u64..6u64 {
+        let x0: f32 = i.to_f32() * seg_w
+        let x1: f32 = (i + 1u64).to_f32() * seg_w
+        let c0: ui.Color = stops[i]
+        let c1: ui.Color = stops[i + 1u64]
+        let p00 = ui.canvas.Pt.new(x0, 0.0f32)
+        let p10 = ui.canvas.Pt.new(x1, 0.0f32)
+        let p11 = ui.canvas.Pt.new(x1, h)
+        let p01 = ui.canvas.Pt.new(x0, h)
+        c.tri(p00, p10, p11, c0, c1, c1, 0u32)
+        c.tri(p00, p11, p01, c0, c1, c0, 0u32)
+    }
+    let hx: f32 = (hue_deg / 360.0f32) * w
+    let mk_dark = ui.canvas.StrokeStyle { width: 3.0f32, ink: ui.Color.from_rgb(0x111114u32, 0.95) }
+    let mk_wht = ui.canvas.StrokeStyle { width: 1.5f32, ink: ui.Color.from_rgb(0xffffffu32, 0.98) }
+    c.line(ui.canvas.Pt.new(hx, 0.0f32), ui.canvas.Pt.new(hx, h), mk_dark)
+    c.line(ui.canvas.Pt.new(hx, 0.0f32), ui.canvas.Pt.new(hx, h), mk_wht)
+}
+
+/// Draws Affinity Photo 2 style overlapping FG / BG circular color wells (32x32 pt).
+pub fn draw_fg_bg_wells(mut c: ui.canvas.Ctx, fg: ui.Color, bg: ui.Color) {
+    let ring = ui.canvas.StrokeStyle { width: 1.5f32, ink: ui.Color.from_rgb(0x111114u32, 0.9) }
+    let hi = ui.canvas.StrokeStyle { width: 1.0f32, ink: ui.Color.from_rgb(0xffffffu32, 0.55) }
+    let bx: f32 = 19.0f32
+    let by: f32 = 19.0f32
+    let br: f32 = 8.5f32
+    let segs: u64 = 12u64
+    let step: f32 = TAU_F32 / segs.to_f32()
+    let bc = ui.canvas.Pt.new(bx, by)
+    for i in 0u64..segs {
+        let a0: f32 = i.to_f32() * step
+        let a1: f32 = (i + 1u64).to_f32() * step
+        c.tri_solid(bc, ui.canvas.Pt.new(bx + std.f32.cos(a0) * br, by + std.f32.sin(a0) * br), ui.canvas.Pt.new(bx + std.f32.cos(a1) * br, by + std.f32.sin(a1) * br), bg, 0u32)
+    }
+    c.arc(bc, br, 0.0f32, TAU_F32, ring)
+    let fx: f32 = 11.5f32
+    let fy: f32 = 11.5f32
+    let fr: f32 = 9.0f32
+    let fc = ui.canvas.Pt.new(fx, fy)
+    for i in 0u64..segs {
+        let a0: f32 = i.to_f32() * step
+        let a1: f32 = (i + 1u64).to_f32() * step
+        c.tri_solid(fc, ui.canvas.Pt.new(fx + std.f32.cos(a0) * fr, fy + std.f32.sin(a0) * fr), ui.canvas.Pt.new(fx + std.f32.cos(a1) * fr, fy + std.f32.sin(a1) * fr), fg, 0u32)
+    }
+    c.arc(fc, fr, 0.0f32, TAU_F32, ring)
+    c.arc(fc, fr - 0.8f32, 0.0f32, TAU_F32, hi)
+}
+
+/// Miniature overlapping Black/White squares icon button to reset FG/BG colors without text cropping.
+pub fn mini_bw_reset_btn<Msg>(mut v: ui.View<Msg>, pal: StudioPalette, id: str, move msg: Msg) {
+    v.row(id, ui.Box {
+        w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 18.0 },
+        align: .Center, justify: .Center,
+        style: v.style(ui.Style { hover_bg: .Some(pal.card_bg), radius: 3.0 }),
+    }) { mut v =>
+        v.canvas("${id}-cv", ui.Size { w: 18.0f32, h: 14.0f32 }, |mut c, _| {
+            let wht = ui.Color.srgb(240u8, 240u8, 244u8, 1.0)
+            let blk = ui.Color.srgb(20u8, 20u8, 24u8, 1.0)
+            let bdr = ui.canvas.StrokeStyle { width: 1.0f32, ink: pal.border }
+            c.tri_solid(ui.canvas.Pt.new(7.0f32, 5.0f32), ui.canvas.Pt.new(15.0f32, 5.0f32), ui.canvas.Pt.new(15.0f32, 13.0f32), wht, 0u32)
+            c.tri_solid(ui.canvas.Pt.new(7.0f32, 5.0f32), ui.canvas.Pt.new(15.0f32, 13.0f32), ui.canvas.Pt.new(7.0f32, 13.0f32), wht, 0u32)
+            c.tri_solid(ui.canvas.Pt.new(2.0f32, 1.0f32), ui.canvas.Pt.new(10.0f32, 1.0f32), ui.canvas.Pt.new(10.0f32, 9.0f32), blk, 0u32)
+            c.tri_solid(ui.canvas.Pt.new(2.0f32, 1.0f32), ui.canvas.Pt.new(10.0f32, 9.0f32), ui.canvas.Pt.new(2.0f32, 9.0f32), blk, 0u32)
+            c.line(ui.canvas.Pt.new(2.0f32, 1.0f32), ui.canvas.Pt.new(10.0f32, 1.0f32), bdr)
+            c.line(ui.canvas.Pt.new(10.0f32, 1.0f32), ui.canvas.Pt.new(10.0f32, 9.0f32), bdr)
+            c.line(ui.canvas.Pt.new(10.0f32, 9.0f32), ui.canvas.Pt.new(2.0f32, 9.0f32), bdr)
+            c.line(ui.canvas.Pt.new(2.0f32, 9.0f32), ui.canvas.Pt.new(2.0f32, 1.0f32), bdr)
+        })
+        v.decorative()
+    }
+    v.on_click(move msg)
+    v.describe_click_label("Reset foreground and background colors")
+}
+
+/// Crisp framed color swatch button (22x22pt).
+pub fn color_swatch<Msg>(
+    mut v: ui.View<Msg>,
+    pal: StudioPalette,
+    id: str,
+    r: u8,
+    g: u8,
+    b: u8,
+    active: bool,
+    move msg: Msg,
+) {
+    v.rect(id, ui.Box {
+        w: .Fixed { pt: 22.0 }, h: .Fixed { pt: 22.0 },
+        style: v.style(ui.Style {
+            bg: .Some(ui.Color.srgb(r, g, b, 1.0)),
+            border_w: if active { 2.0 } else { 1.0 },
+            border: .Some(if active { pal.accent } else { pal.hairline }),
+            radius: 4.0,
+        }),
+    })
+    v.on_click(move msg)
+    v.describe_click_label("Color swatch RGB ${r}, ${g}, ${b}")
+}

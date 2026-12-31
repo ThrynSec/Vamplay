@@ -1,0 +1,104 @@
+namespace bs_studio
+
+// Vamplay Pro Studio Design System powered directly by `vampire_ui` (vampire-bloodUI).
+// Supports Vampix Red, Studio Blue, and Vampix Light themes with WCAG AA contrast.
+
+@derive(Copy)
+pub struct StudioTheme {
+    pub pal: vampire_ui.StudioPalette
+    pub canvas_bg: ui.Color
+    pub bar_bg: ui.Color
+    pub chrome_tint: ui.Color
+    pub rail_bg: ui.Color
+    pub drawer_bg: ui.Color
+    pub panel_bg: ui.Color
+    pub track_even: ui.Color
+    pub track_odd: ui.Color
+    pub tile_bg: ui.Color
+    pub tile_hover: ui.Color
+    pub card_active_bg: ui.Color
+    pub border: ui.Color
+    pub hairline: ui.Color
+    pub crimson_hairline: ui.Color
+    pub text: ui.Color
+    pub text_muted: ui.Color
+    pub text_dim: ui.Color
+    pub accent: ui.Color
+    pub accent_bright: ui.Color
+    pub accent_soft: ui.Color
+    pub green_in: ui.Color
+    pub red_out: ui.Color
+    pub wave_col: ui.Color
+}
+
+pub fn studio_theme_for(theme: vampire_ui.StudioTheme) -> StudioTheme {
+    let is_light = theme == .VampixLight
+    let bg_gray: u8 = if is_light { 216u8 } else { 36u8 }
+    let pal = vampire_ui.studio_palette_for(theme, bg_gray, 100u8)
+    StudioTheme {
+        pal: pal
+        canvas_bg: pal.well_bg
+        bar_bg: pal.chrome_bg
+        chrome_tint: pal.chrome_grad_a
+        rail_bg: pal.chrome_bg
+        drawer_bg: pal.panel_bg
+        panel_bg: pal.panel_bg
+        track_even: if is_light { ui.Color.from_rgb(0xe6ebf0u32, 1.0) } else { ui.Color.srgb(24u8, 25u8, 30u8, 1.0) }
+        track_odd: if is_light { ui.Color.from_rgb(0xedf1f6u32, 1.0) } else { ui.Color.srgb(29u8, 30u8, 36u8, 1.0) }
+        tile_bg: pal.card_bg
+        tile_hover: if is_light { ui.Color.from_rgb(0xe4e8efu32, 1.0) } else { ui.Color.srgb(49u8, 52u8, 61u8, 1.0) }
+        card_active_bg: pal.card_active_bg
+        border: pal.border
+        hairline: pal.hairline
+        crimson_hairline: pal.accent.with_alpha(0.42)
+        text: pal.text
+        text_muted: pal.muted
+        text_dim: pal.muted.with_alpha(0.65)
+        accent: pal.accent
+        accent_bright: if theme == .StudioBlue { ui.Color.from_rgb(0x3898f5u32, 1.0) } else { ui.Color.from_rgb(0xe63946u32, 1.0) }
+        accent_soft: pal.accent.with_alpha(0.22)
+        green_in: ui.Color.from_rgb(0x6cc24au32, 1.0)
+        red_out: ui.Color.from_rgb(0xe63946u32, 1.0)
+        wave_col: ui.Color.from_rgb(0x7c8ea6u32, 0.72)
+    }
+}
+
+pub fn studio_theme(light: bool) -> StudioTheme {
+    studio_theme_for(if light { .VampixLight } else { .VampixRed })
+}
+
+/// Delegates directly to `vampire_ui.seg_btn`.
+pub fn vampix_seg_btn(mut v: ui.View<Msg>, id: str, label: str, active: bool, t: StudioTheme, move msg: Msg) {
+    vampire_ui.seg_btn(mut v, t.pal, id, label, active, move msg)
+}
+
+/// Delegates directly to `vampire_ui.menu_trigger` (flat borderless toolbar/menu button).
+pub fn vampix_flat_btn(mut v: ui.View<Msg>, id: str, label: str, active: bool, t: StudioTheme, move msg: Msg) {
+    vampire_ui.menu_trigger(mut v, t.pal, id, label, active, move msg)
+}
+
+/// Delegates directly to `vampire_ui.editable_num_pill` (sleek clickable value pill).
+pub fn vampix_val_box(mut v: ui.View<Msg>, id: str, text: str, t: StudioTheme, move msg: Msg) {
+    vampire_ui.editable_num_pill(mut v, t.pal, id, text, "", false, move msg)
+}
+
+/// Delegates directly to `vampire_ui.panel_tab` (2px bottom accent underline).
+pub fn vampix_tab(mut v: ui.View<Msg>, id: str, label: str, active: bool, t: StudioTheme, move msg: Msg) {
+    vampire_ui.panel_tab(mut v, t.pal, id, label, active, move msg)
+}
+
+/// Delegates directly to `vampire_ui.action_pill`.
+pub fn vampix_action_pill(mut v: ui.View<Msg>, id: str, label: str, primary: bool, t: StudioTheme, move msg: Msg) {
+    let tone = if primary { vampire_ui.PillTone.Primary } else { vampire_ui.PillTone.Secondary }
+    vampire_ui.action_pill(mut v, t.pal, id, label, tone, move msg)
+}
+
+/// Delegates directly to `vampire_ui.vsep`.
+pub fn vampix_vsep(mut v: ui.View<Msg>, id: str, h_pt: f32, t: StudioTheme) {
+    vampire_ui.vsep(mut v, t.pal, id, h_pt)
+}
+
+/// Delegates directly to `vampire_ui.hsep`.
+pub fn vampix_hsep(mut v: ui.View<Msg>, id: str, t: StudioTheme) {
+    vampire_ui.hsep(mut v, t.pal, id)
+}

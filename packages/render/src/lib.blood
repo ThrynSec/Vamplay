@@ -1,0 +1,63 @@
+namespace bs_render
+
+pub fn version() -> str { bs_media.version() }
+
+test "compositor renders deterministic rev layouts and captions" {
+    let proj = bs_core.demo_project()
+    let cache = bs_media.MediaCache.new()
+
+    // Render PiP layout at 1500ms (callout + caption active)
+    let f1 = render_frame(proj, 1500u64, 160u64, 90u64, mut cache)
+    assert f1.width == 160u64 && f1.height == 90u64
+    assert f1.pixels.len() == 160u64 * 90u64 * 4u64
+
+    // Deterministic repeatability
+    let f2 = render_frame(proj, 1500u64, 160u64, 90u64, mut cache)
+    assert f1.pixels[0u64] == f2.pixels[0u64]
+    assert f1.pixels[1000u64] == f2.pixels[1000u64]
+
+    // Render Balanced Split at 7500ms
+    let f3 = render_frame(proj, 7500u64, 160u64, 90u64, mut cache)
+    assert f3.pixels.len() == 160u64 * 90u64 * 4u64
+}
+
+test "m5 text rasterizer and m6 cube lut + gaussian blur + chroma key" {
+    // M5: Render text onto dark frame and verify bright glyph pixels appear
+    let f = bs_media.RgbaFrame.solid(160u64, 60u64, 10u8, 10u8, 10u8, 255u8)
+    draw_text_centered(mut f, "BLOODSHOT", 0, 0, 160, 60, 2, bs_core.Rgba8.rgb(255u8, 255u8, 255u8), 1.0)
+    let lit: u64 = 0
+    for i in 0u64..(160u64 * 60u64) {
+        if f.pixels[i * 4u64] > 200u8 { lit = lit + 1u64 }
+    }
+    assert lit > 100u64
+
+    // M6: Parse a 2x2x2 identity .cube 3D LUT and verify trilinear sampling
+    let cube_txt = "TITLE \"Test\"\nLUT_3D_SIZE 2\n0.0 0.0 0.0\n1.0 0.0 0.0\n0.0 1.0 0.0\n1.0 1.0 0.0\n0.0 0.0 1.0\n1.0 0.0 1.0\n0.0 1.0 1.0\n1.0 1.0 1.0\n"
+    let .Some(lut) = parse_cube_lut(cube_txt) else { assert false; return }
+    assert lut.size == 2u64
+    apply_cube_lut(mut f, lut, 1.0)
+
+    // M6: Separable Gaussian blur + Chroma Key + Device Frame
+    apply_gaussian_blur_region(mut f, 10, 10, 60, 30, 4u64)
+    let g_frame = bs_media.RgbaFrame.solid(32u64, 32u64, 20u8, 230u8, 30u8, 255u8)
+    apply_chroma_key(mut g_frame, 0.8)
+    assert g_frame.pixels[1u64] < 40u8 // green keyed out to studio dark!
+    draw_device_frame(mut f)
+}
+
+test "bloodshot engine integration (color, timeline, audio wav24, script)" {
+    let graded = bloodshot_grade_pixel(180u8, 120u8, 90u8, .AgxFilmic, 0.8)
+    assert graded[0u64] > graded[2u64]
+
+    let shot = bloodshot_shot_at([0u64, 5_000_000_000u64, 10_000_000_000u64], 6000u64)
+    assert shot.first_ns == 5_000_000_000u64
+
+    let proj = bs_core.demo_project()
+    let script = generate_bloodshot_film_script(proj)
+    assert script.contains("namespace studio_film")
+
+    let cache = bs_media.MediaCache.new()
+    let buf = mix_project_audio(proj, cache)
+    let wav24 = encode_bloodshot_wav24(buf)?
+    assert wav24.len() > 1000u64
+}

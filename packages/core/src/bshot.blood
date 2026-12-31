@@ -1,0 +1,319 @@
+namespace bs_core
+
+/// Encodes a Project as pretty-printed `.bshot` JSON text.
+pub fn encode_bshot(project: Project) -> str {
+    let raw = std.json.encode(project)
+    try {
+        std.json.format_pretty(raw)?
+    } catch {
+        std.json.Bad { .. } => raw
+    }
+}
+
+/// Decodes a `.bshot` JSON string back into a Project.
+pub fn decode_bshot(text: str) -> Project fails { std.json.Bad } {
+    std.json.decode<Project>(text)?
+}
+
+/// Saves a Project to a `.bshot` file on disk.
+pub fn save_bshot(path: str, project: Project) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let content = encode_bshot(project)
+    std.sys.write_text(path, content)?
+}
+
+/// Loads a Project from a `.bshot` file on disk.
+pub fn load_bshot(path: str) -> Project needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    let content = std.sys.Fs.read_text(path)?
+    decode_bshot(content)?
+}
+
+/// Formats milliseconds as `HH:MM:SS,mmm` (SRT) or `HH:MM:SS.mmm` (VTT).
+pub fn format_timecode(ms: u64, comma_sep: bool) -> str {
+    let total_s = ms / 1000u64
+    let rem_ms = ms % 1000u64
+    let secs = total_s % 60u64
+    let total_m = total_s / 60u64
+    let mins = total_m % 60u64
+    let hours = total_m / 60u64
+    let sep = if comma_sep { "," } else { "." }
+    let hh = pad2(hours)
+    let mm = pad2(mins)
+    let ss = pad2(secs)
+    let mmm = pad3(rem_ms)
+    "$hh:$mm:$ss$sep$mmm"
+}
+
+priv fn pad2(n: u64) -> str {
+    if n < 10u64 { "0$n" } else { "$n" }
+}
+
+priv fn pad3(n: u64) -> str {
+    if n < 10u64 {
+        "00$n"
+    } else if n < 100u64 {
+        "0$n"
+    } else {
+        "$n"
+    }
+}
+
+/// Exports captions to SubRip `.srt` format.
+pub fn export_srt(captions: Vec<CaptionCue>) -> str {
+    let out = std.bytes.Bytes.new()
+    let idx: u64 = 1
+    for c in captions {
+        out.push_u64(idx)
+        out.push_str("\n")
+        out.push_str(format_timecode(c.start_ms, true))
+        out.push_str(" --> ")
+        out.push_str(format_timecode(c.end_ms, true))
+        out.push_str("\n")
+        out.push_str(c.text)
+        out.push_str("\n\n")
+        idx = idx + 1u64
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+/// Exports captions to WebVTT `.vtt` format.
+pub fn export_vtt(captions: Vec<CaptionCue>) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("WEBVTT\n\n")
+    for c in captions {
+        out.push_str(format_timecode(c.start_ms, false))
+        out.push_str(" --> ")
+        out.push_str(format_timecode(c.end_ms, false))
+        out.push_str("\n")
+        out.push_str(c.text)
+        out.push_str("\n\n")
+    }
+    try { out.to_str()? } catch { std.Malformed { .. } => "" }
+}
+
+/// Parses `HH:MM:SS,mmm` or `HH:MM:SS.mmm` into milliseconds.
+pub fn parse_timecode_ms(raw: str) -> Option<u64> {
+    let trimmed = raw.trim()
+    let norm = trimmed.replace(",", ".")
+    let parts = norm.split(":")
+    if parts.len() != 3u64 {
+        return .None
+    }
+    let sec_parts = parts[2u64].split(".")
+    let h = try { std.num.parse_u64(parts[0u64])? } catch { _ => return .None }
+    let m = try { std.num.parse_u64(parts[1u64])? } catch { _ => return .None }
+    let s = try { std.num.parse_u64(sec_parts[0u64])? } catch { _ => return .None }
+    let ms = if sec_parts.len() > 1u64 {
+        try { std.num.parse_u64(sec_parts[1u64])? } catch { _ => 0u64 }
+    } else {
+        0u64
+    }
+    .Some((((h * 60u64 + m) * 60u64 + s) * 1000u64) + ms)
+}
+
+/// Parses `.srt` or `.vtt` subtitle text into `Vec<CaptionCue>`.
+pub fn parse_srt_or_vtt(content: str, mut next_id: u64) -> Vec<CaptionCue> {
+    let cues: Vec<CaptionCue> = []
+    let lines = content.lines()
+    let i: u64 = 0
+    let n = lines.len()
+    while i < n {
+        let line = lines[i].trim()
+        if line.contains("-->") {
+            let halves = line.split("-->")
+            if halves.len() >= 2u64 {
+                let s_opt = parse_timecode_ms(halves[0u64])
+                let e_opt = parse_timecode_ms(halves[1u64])
+                if s_opt is .Some(start_ms) && e_opt is .Some(end_ms) {
+                    i = i + 1u64
+                    let text_lines: Vec<str> = []
+                    while i < n {
+                        let tl = lines[i].trim()
+                        if tl.is_empty() {
+                            break
+                        }
+                        text_lines.push(tl)
+                        i = i + 1u64
+                    }
+                    let cue_text = std.text.join(text_lines, "\n")
+                    cues.push(CaptionCue {
+                        id: next_id
+                        start_ms: start_ms
+                        end_ms: end_ms
+                        text: cue_text
+                        style: .BoldSocial
+                    })
+                    next_id = next_id + 1u64
+                }
+            }
+        }
+        i = i + 1u64
+    }
+    cues
+}
+
+/// Creates a rich Camtasia-style starter project so the app is immediately interactive on first launch.
+pub fn demo_project() -> Project {
+    let screen_asset = MediaAsset {
+        id: 10
+        name: "Screen_Demo_1080p.mp4"
+        path: "media/screen_demo.mp4"
+        kind: .Video
+        duration_ms: 14000
+        width: 1920
+        height: 1080
+        fps: 30.0
+    }
+    let cam_asset = MediaAsset {
+        id: 11
+        name: "Webcam_Host.mp4"
+        path: "media/webcam_host.mp4"
+        kind: .Video
+        duration_ms: 14000
+        width: 1280
+        height: 720
+        fps: 30.0
+    }
+    let mic_asset = MediaAsset {
+        id: 12
+        name: "Mic_Voiceover.wav"
+        path: "media/mic_voiceover.wav"
+        kind: .Audio
+        duration_ms: 14000
+        sample_rate: 48000
+        channels: 2
+    }
+
+    let rev_clip_a = Clip {
+        id: 20
+        name: "Rev Intro (PiP)"
+        kind: .RevPackage(RevPackageData {
+            screen_asset_id: .Some(10u64)
+            webcam_asset_id: .Some(11u64)
+            mic_audio_asset_id: .Some(12u64)
+            layout: .PictureInPicture
+            bg_preset: .MidnightGradient
+            corner_radius: 20.0
+            padding_px: 36.0
+            shadow_strength: 0.5
+            pip_corner: 3u8
+        })
+        start_ms: 0
+        duration_ms: 7000
+        transition_in: .Some(TransitionSpec { kind: .Fade, duration_ms: 500 })
+        effects: [
+            EffectSpec { id: 301, kind: .DropShadow, enabled: true, strength: 0.55, label_color: 0xe8605bu32 }
+            EffectSpec { id: 302, kind: .ColorGrade, enabled: true, strength: 0.35, lut: .AgxFilmic, label_color: 0x93baedu32 }
+        ]
+        label_color: 0xe8605bu32
+    }
+
+    let rev_clip_b = Clip {
+        id: 21
+        name: "Rev Deep Dive (Split)"
+        kind: .RevPackage(RevPackageData {
+            screen_asset_id: .Some(10u64)
+            webcam_asset_id: .Some(11u64)
+            mic_audio_asset_id: .Some(12u64)
+            layout: .BalancedSplit
+            bg_preset: .CrimsonStudio
+            corner_radius: 16.0
+            padding_px: 28.0
+            shadow_strength: 0.45
+            pip_corner: 3u8
+        })
+        start_ms: 7000
+        duration_ms: 7000
+        source_in_ms: 7000
+        transition_in: .Some(TransitionSpec { kind: .Dissolve, duration_ms: 400 })
+        label_color: 0x7ccd8eu32
+    }
+
+    let callout_clip = Clip {
+        id: 22
+        name: "Key Insight Callout"
+        kind: .Annotation(AnnotationData {
+            kind: .CalloutBox
+            text: "100% Pure Blood - Zero FFmpeg"
+            width: 520.0
+            height: 92.0
+            fill_color: Rgba8.rgba(232, 96, 91, 235)
+            stroke_color: Rgba8.rgb(255, 255, 255)
+            text_color: Rgba8.rgb(255, 255, 255)
+            stroke_width: 3.0
+            font_size: 24.0
+            corner_radius: 14.0
+        })
+        start_ms: 1200
+        duration_ms: 4500
+        transform: Transform2D { x: 0.0, y: -320.0, scale_x: 1.0, scale_y: 1.0, opacity: 1.0 }
+        behavior: .Some(BehaviorSpec { kind: .PopIn, intensity: 1.0 })
+        label_color: 0xe0ae57u32
+    }
+
+    let arrow_clip = Clip {
+        id: 23
+        name: "Pointer Arrow"
+        kind: .Annotation(AnnotationData {
+            kind: .Arrow
+            text: ""
+            width: 180.0
+            height: 48.0
+            fill_color: Rgba8.rgba(224, 174, 87, 255)
+            stroke_color: Rgba8.rgb(255, 255, 255)
+            stroke_width: 4.0
+        })
+        start_ms: 8200
+        duration_ms: 3600
+        transform: Transform2D { x: -240.0, y: -120.0, rotation_deg: -18.0 }
+        behavior: .Some(BehaviorSpec { kind: .SlideUp, intensity: 1.0 })
+        label_color: 0x93baedu32
+    }
+
+    let voice_clip = Clip {
+        id: 24
+        name: "Voiceover Track"
+        kind: .Media { asset_id: 12 }
+        start_ms: 0
+        duration_ms: 14000
+        label_color: 0x7ccd8eu32
+    }
+
+    let tracks: Vec<Track> = [
+        Track { id: 1, name: "V2 · Annotations", kind: .Annotation, clips: [move callout_clip, move arrow_clip] }
+        Track { id: 2, name: "V1 · Rev Package", kind: .Video, clips: [move rev_clip_a, move rev_clip_b] }
+        Track { id: 3, name: "A1 · Voiceover", kind: .Audio, clips: [move voice_clip] }
+    ]
+
+    let main_comp = Composition {
+        id: 1
+        name: "Main Timeline"
+        width: 1920
+        height: 1080
+        fps: 30.0
+        duration_ms: 15000
+        tracks: move tracks
+    }
+
+    let captions: Vec<CaptionCue> = [
+        CaptionCue { id: 50, start_ms: 400, end_ms: 3800, text: "Welcome to Bloodshot Studio.", style: .BoldSocial }
+        CaptionCue { id: 51, start_ms: 4000, end_ms: 8200, text: "Split-and-switch Rev layouts with one click.", style: .BoldSocial }
+        CaptionCue { id: 52, start_ms: 8500, end_ms: 13200, text: "Pure Blood video, audio, and SmartFocus.", style: .KaraokeHighlight }
+    ]
+
+    let markers: Vec<TimelineMarker> = [
+        TimelineMarker { id: 60, time_ms: 7000, label: "Layout Switch", color_hex: 0xe0ae57u32 }
+    ]
+
+    Project {
+        format_version: 1
+        name: "Bloodshot Camtasia Demo"
+        active_comp_id: 1
+        sample_rate: 48000
+        media_bin: [move screen_asset, move cam_asset, move mic_asset]
+        compositions: [move main_comp]
+        captions: move captions
+        markers: move markers
+        guides: GuideConfig {}
+        next_id: 500
+    }
+}

@@ -1,0 +1,297 @@
+/// Vampire BloodUI: Affinity Photo 2 inspired vector icon sets for creative studios.
+/// Includes 5 Studio Persona icons and 24 category-color-coded Tool icons.
+namespace vampire_ui
+
+@derive(Eq, Show, Copy)
+pub enum StudioPersonaIcon {
+    Photo,
+    Liquify,
+    Develop,
+    ToneMapping,
+    Export,
+}
+
+@derive(Eq, Show, Copy)
+pub enum StudioToolIcon {
+    Move,
+    Hand,
+    Zoom,
+    Brush,
+    Eraser,
+    Crop,
+    Marquee,
+    Lasso,
+    SelectionBrush,
+    FloodSelect,
+    ColorPicker,
+    FloodFill,
+    Gradient,
+    Text,
+    Shape,
+    Pen,
+    Smudge,
+    BlurBrush,
+    DodgeBurn,
+    Clone,
+    Healing,
+    LassoFill,
+    LassoEraser,
+    CopyPen,
+}
+
+/// Draws crisp Affinity Photo 2 style vector icons for the 5 Studio Personas.
+pub fn draw_persona_icon(p: StudioPersonaIcon, mut c: ui.canvas.Ctx, sz: f32, active: bool, accent: ui.Color) {
+    let s: f32 = sz / 20.0f32
+    let ink: ui.Color = if active {
+        accent
+    } else {
+        match p {
+            .Photo => ui.Color.from_rgb(0xb388ffu32, 0.95),
+            .Liquify => ui.Color.from_rgb(0x4fc3f7u32, 0.95),
+            .Develop => ui.Color.from_rgb(0xffb74du32, 0.95),
+            .ToneMapping => ui.Color.from_rgb(0x81c784u32, 0.95),
+            .Export => ui.Color.from_rgb(0xf48fb1u32, 0.95),
+        }
+    }
+    let st = ui.canvas.StrokeStyle { width: 1.6f32 * s, ink, caps: ui.CAP_ROUND }
+    let thin = ui.canvas.StrokeStyle { width: 1.25f32 * s, ink, caps: ui.CAP_ROUND }
+    let cx: f32 = 10.0f32 * s
+    let cy: f32 = 10.0f32 * s
+    match p {
+        .Photo => {
+            c.arc(ui.canvas.Pt.new(cx, cy), 6.8f32 * s, 0.0f32, 6.2831853f32, st)
+            c.arc(ui.canvas.Pt.new(cx, cy), 2.5f32 * s, 0.0f32, 6.2831853f32, thin)
+            c.line(ui.canvas.Pt.new(cx, 3.2f32 * s), ui.canvas.Pt.new(cx + 2.5f32 * s, cy), thin)
+            c.line(ui.canvas.Pt.new(16.8f32 * s, cy), ui.canvas.Pt.new(cx, cy + 2.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(cx, 16.8f32 * s), ui.canvas.Pt.new(cx - 2.5f32 * s, cy), thin)
+            c.line(ui.canvas.Pt.new(3.2f32 * s, cy), ui.canvas.Pt.new(cx, cy - 2.5f32 * s), thin)
+        },
+        .Liquify => {
+            c.arc(ui.canvas.Pt.new(cx, cy), 6.4f32 * s, 0.3f32, 4.9f32, st)
+            c.arc(ui.canvas.Pt.new(cx + 0.5f32 * s, cy), 3.4f32 * s, 1.2f32, 5.8f32, thin)
+            c.arc(ui.canvas.Pt.new(cx, cy), 1.0f32 * s, 0.0f32, 6.2831853f32, st)
+        },
+        .Develop => {
+            c.arc(ui.canvas.Pt.new(cx, cy), 4.2f32 * s, 0.0f32, 6.2831853f32, st)
+            c.line(ui.canvas.Pt.new(cx, 2.2f32 * s), ui.canvas.Pt.new(cx, 4.4f32 * s), thin)
+            c.line(ui.canvas.Pt.new(cx, 15.6f32 * s), ui.canvas.Pt.new(cx, 17.8f32 * s), thin)
+            c.line(ui.canvas.Pt.new(2.2f32 * s, cy), ui.canvas.Pt.new(4.4f32 * s, cy), thin)
+            c.line(ui.canvas.Pt.new(15.6f32 * s, cy), ui.canvas.Pt.new(17.8f32 * s, cy), thin)
+            c.line(ui.canvas.Pt.new(4.4f32 * s, 4.4f32 * s), ui.canvas.Pt.new(6.0f32 * s, 6.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(14.0f32 * s, 14.0f32 * s), ui.canvas.Pt.new(15.6f32 * s, 15.6f32 * s), thin)
+            c.line(ui.canvas.Pt.new(15.6f32 * s, 4.4f32 * s), ui.canvas.Pt.new(14.0f32 * s, 6.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(6.0f32 * s, 14.0f32 * s), ui.canvas.Pt.new(4.4f32 * s, 15.6f32 * s), thin)
+        },
+        .ToneMapping => {
+            c.line(ui.canvas.Pt.new(2.5f32 * s, 15.5f32 * s), ui.canvas.Pt.new(7.5f32 * s, 6.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(7.5f32 * s, 6.0f32 * s), ui.canvas.Pt.new(11.5f32 * s, 12.2f32 * s), st)
+            c.line(ui.canvas.Pt.new(11.5f32 * s, 12.2f32 * s), ui.canvas.Pt.new(14.2f32 * s, 8.2f32 * s), st)
+            c.line(ui.canvas.Pt.new(14.2f32 * s, 8.2f32 * s), ui.canvas.Pt.new(17.5f32 * s, 15.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(2.5f32 * s, 15.5f32 * s), ui.canvas.Pt.new(17.5f32 * s, 15.5f32 * s), thin)
+        },
+        .Export => {
+            c.line(ui.canvas.Pt.new(3.5f32 * s, 6.5f32 * s), ui.canvas.Pt.new(3.5f32 * s, 16.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(3.5f32 * s, 16.5f32 * s), ui.canvas.Pt.new(14.5f32 * s, 16.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(14.5f32 * s, 16.5f32 * s), ui.canvas.Pt.new(14.5f32 * s, 11.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(3.5f32 * s, 6.5f32 * s), ui.canvas.Pt.new(9.0f32 * s, 6.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(9.5f32 * s, 11.0f32 * s), ui.canvas.Pt.new(16.5f32 * s, 4.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(11.8f32 * s, 4.0f32 * s), ui.canvas.Pt.new(16.5f32 * s, 4.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(16.5f32 * s, 4.0f32 * s), ui.canvas.Pt.new(16.5f32 * s, 8.7f32 * s), st)
+        },
+    }
+}
+
+/// Category color-coded flat vector tool icons inspired by Affinity Photo 2.
+pub fn draw_tool_icon(t: StudioToolIcon, mut c: ui.canvas.Ctx, sz: f32, active: bool) {
+    let s: f32 = sz / 20.0f32
+    let ink: ui.Color = if active {
+        ui.Color.from_rgb(0xffffffu32, 1.0)
+    } else {
+        match t {
+            .Move | .Crop => ui.Color.from_rgb(0x4fc3f7u32, 1.0),
+            .Hand | .Zoom => ui.Color.from_rgb(0xa3b4c8u32, 1.0),
+            .Brush => ui.Color.from_rgb(0xf45d75u32, 1.0),
+            .Eraser => ui.Color.from_rgb(0xf48fb1u32, 1.0),
+            .Marquee | .Lasso | .SelectionBrush | .FloodSelect => ui.Color.from_rgb(0x64b5f6u32, 1.0),
+            .ColorPicker => ui.Color.from_rgb(0xffb74du32, 1.0),
+            .FloodFill => ui.Color.from_rgb(0x81c784u32, 1.0),
+            .Gradient => ui.Color.from_rgb(0xce93d8u32, 1.0),
+            .Text => ui.Color.from_rgb(0xb388ffu32, 1.0),
+            .Shape | .Pen => ui.Color.from_rgb(0x4dd0e1u32, 1.0),
+            .Smudge | .BlurBrush => ui.Color.from_rgb(0x80cbc4u32, 1.0),
+            .DodgeBurn => ui.Color.from_rgb(0xffd54fu32, 1.0),
+            .Clone | .Healing => ui.Color.from_rgb(0xffab91u32, 1.0),
+            .LassoFill => ui.Color.from_rgb(0x81c784u32, 1.0),
+            .LassoEraser => ui.Color.from_rgb(0xf48fb1u32, 1.0),
+            .CopyPen => ui.Color.from_rgb(0x4fc3f7u32, 1.0),
+        }
+    }
+    let st = ui.canvas.StrokeStyle { width: 1.7f32 * s, ink, caps: ui.CAP_ROUND }
+    let thin = ui.canvas.StrokeStyle { width: 1.3f32 * s, ink, caps: ui.CAP_ROUND }
+    match t {
+        .Move => {
+            let p0 = ui.canvas.Pt.new(5.5f32 * s, 3.0f32 * s)
+            let p1 = ui.canvas.Pt.new(5.5f32 * s, 16.5f32 * s)
+            let p2 = ui.canvas.Pt.new(9.2f32 * s, 12.8f32 * s)
+            let p3 = ui.canvas.Pt.new(15.0f32 * s, 12.8f32 * s)
+            c.tri_solid(p0, p1, p2, ink, 0u32)
+            c.tri_solid(p0, p2, p3, ink, 0u32)
+        },
+        .Hand => {
+            c.line(ui.canvas.Pt.new(10.0f32 * s, 3.5f32 * s), ui.canvas.Pt.new(10.0f32 * s, 16.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(3.5f32 * s, 10.0f32 * s), ui.canvas.Pt.new(16.5f32 * s, 10.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(7.5f32 * s, 6.0f32 * s), ui.canvas.Pt.new(10.0f32 * s, 3.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(12.5f32 * s, 6.0f32 * s), ui.canvas.Pt.new(10.0f32 * s, 3.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(7.5f32 * s, 14.0f32 * s), ui.canvas.Pt.new(10.0f32 * s, 16.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(12.5f32 * s, 14.0f32 * s), ui.canvas.Pt.new(10.0f32 * s, 16.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(6.0f32 * s, 7.5f32 * s), ui.canvas.Pt.new(3.5f32 * s, 10.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(6.0f32 * s, 12.5f32 * s), ui.canvas.Pt.new(3.5f32 * s, 10.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(14.0f32 * s, 7.5f32 * s), ui.canvas.Pt.new(16.5f32 * s, 10.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(14.0f32 * s, 12.5f32 * s), ui.canvas.Pt.new(16.5f32 * s, 10.0f32 * s), thin)
+        },
+        .Zoom => {
+            c.arc(ui.canvas.Pt.new(8.8f32 * s, 8.8f32 * s), 5.0f32 * s, 0.0f32, 6.2831853f32, st)
+            c.line(ui.canvas.Pt.new(12.5f32 * s, 12.5f32 * s), ui.canvas.Pt.new(16.8f32 * s, 16.8f32 * s), ui.canvas.StrokeStyle { width: 2.3f32 * s, ink, caps: ui.CAP_ROUND })
+        },
+        .Brush => {
+            c.line(ui.canvas.Pt.new(16.5f32 * s, 3.5f32 * s), ui.canvas.Pt.new(8.5f32 * s, 11.5f32 * s), ui.canvas.StrokeStyle { width: 2.6f32 * s, ink, caps: ui.CAP_ROUND })
+            let tip0 = ui.canvas.Pt.new(8.5f32 * s, 11.5f32 * s)
+            let tip1 = ui.canvas.Pt.new(3.2f32 * s, 16.8f32 * s)
+            let tip2 = ui.canvas.Pt.new(5.5f32 * s, 11.0f32 * s)
+            let tip3 = ui.canvas.Pt.new(9.2f32 * s, 14.8f32 * s)
+            c.tri_solid(tip0, tip2, tip1, ink, 0u32)
+            c.tri_solid(tip0, tip1, tip3, ink, 0u32)
+        },
+        .Eraser => {
+            let p0 = ui.canvas.Pt.new(9.5f32 * s, 4.5f32 * s)
+            let p1 = ui.canvas.Pt.new(16.0f32 * s, 10.5f32 * s)
+            let p2 = ui.canvas.Pt.new(10.5f32 * s, 16.0f32 * s)
+            let p3 = ui.canvas.Pt.new(4.0f32 * s, 10.0f32 * s)
+            c.line(p0, p1, st); c.line(p1, p2, st); c.line(p2, p3, st); c.line(p3, p0, st)
+            c.line(ui.canvas.Pt.new(6.8f32 * s, 7.2f32 * s), ui.canvas.Pt.new(13.2f32 * s, 13.2f32 * s), thin)
+            c.line(ui.canvas.Pt.new(4.0f32 * s, 16.5f32 * s), ui.canvas.Pt.new(16.0f32 * s, 16.5f32 * s), thin)
+        },
+        .Crop => {
+            c.line(ui.canvas.Pt.new(6.0f32 * s, 3.0f32 * s), ui.canvas.Pt.new(6.0f32 * s, 14.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(6.0f32 * s, 14.0f32 * s), ui.canvas.Pt.new(17.0f32 * s, 14.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(3.0f32 * s, 6.0f32 * s), ui.canvas.Pt.new(14.0f32 * s, 6.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(14.0f32 * s, 6.0f32 * s), ui.canvas.Pt.new(14.0f32 * s, 17.0f32 * s), st)
+        },
+        .Marquee => {
+            let dash = ui.canvas.StrokeStyle { width: 1.6f32 * s, ink, dash_period: 4.5f32 * s, dash_duty: 0.55f32, caps: ui.CAP_DASH }
+            let tl = ui.canvas.Pt.new(4.0f32 * s, 4.5f32 * s)
+            let tr = ui.canvas.Pt.new(16.0f32 * s, 4.5f32 * s)
+            let br = ui.canvas.Pt.new(16.0f32 * s, 15.5f32 * s)
+            let bl = ui.canvas.Pt.new(4.0f32 * s, 15.5f32 * s)
+            c.line(tl, tr, dash); c.line(tr, br, dash); c.line(br, bl, dash); c.line(bl, tl, dash)
+        },
+        .Lasso => {
+            c.arc(ui.canvas.Pt.new(10.0f32 * s, 8.8f32 * s), 5.6f32 * s, 0.0f32, 6.2831853f32, st)
+            c.arc(ui.canvas.Pt.new(7.5f32 * s, 14.5f32 * s), 1.6f32 * s, 0.0f32, 6.2831853f32, thin)
+            c.line(ui.canvas.Pt.new(7.5f32 * s, 16.0f32 * s), ui.canvas.Pt.new(11.5f32 * s, 17.2f32 * s), thin)
+        },
+        .SelectionBrush => {
+            let dash = ui.canvas.StrokeStyle { width: 1.6f32 * s, ink, dash_period: 4.2f32 * s, dash_duty: 0.55f32, caps: ui.CAP_DASH }
+            c.arc(ui.canvas.Pt.new(9.5f32 * s, 10.5f32 * s), 5.8f32 * s, 0.0f32, 6.2831853f32, dash)
+            c.line(ui.canvas.Pt.new(13.5f32 * s, 6.5f32 * s), ui.canvas.Pt.new(17.0f32 * s, 3.0f32 * s), st)
+        },
+        .FloodSelect => {
+            c.line(ui.canvas.Pt.new(4.0f32 * s, 16.0f32 * s), ui.canvas.Pt.new(12.2f32 * s, 7.8f32 * s), ui.canvas.StrokeStyle { width: 2.2f32 * s, ink, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(13.5f32 * s, 3.0f32 * s), ui.canvas.Pt.new(13.5f32 * s, 6.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(15.0f32 * s, 6.8f32 * s), ui.canvas.Pt.new(17.5f32 * s, 6.8f32 * s), thin)
+            c.line(ui.canvas.Pt.new(10.0f32 * s, 4.2f32 * s), ui.canvas.Pt.new(11.8f32 * s, 6.0f32 * s), thin)
+            c.line(ui.canvas.Pt.new(14.5f32 * s, 9.2f32 * s), ui.canvas.Pt.new(16.2f32 * s, 10.8f32 * s), thin)
+        },
+        .ColorPicker => {
+            c.line(ui.canvas.Pt.new(4.2f32 * s, 15.8f32 * s), ui.canvas.Pt.new(11.8f32 * s, 8.2f32 * s), st)
+            c.line(ui.canvas.Pt.new(9.5f32 * s, 6.0f32 * s), ui.canvas.Pt.new(14.0f32 * s, 10.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(11.8f32 * s, 8.2f32 * s), ui.canvas.Pt.new(15.8f32 * s, 4.2f32 * s), ui.canvas.StrokeStyle { width: 3.4f32 * s, ink, caps: ui.CAP_ROUND })
+        },
+        .FloodFill => {
+            let b0 = ui.canvas.Pt.new(4.2f32 * s, 9.5f32 * s)
+            let b1 = ui.canvas.Pt.new(10.0f32 * s, 3.8f32 * s)
+            let b2 = ui.canvas.Pt.new(15.5f32 * s, 9.2f32 * s)
+            let b3 = ui.canvas.Pt.new(9.8f32 * s, 15.0f32 * s)
+            c.line(b0, b1, st); c.line(b1, b2, st); c.line(b2, b3, st); c.line(b3, b0, st)
+            c.line(ui.canvas.Pt.new(7.5f32 * s, 6.0f32 * s), ui.canvas.Pt.new(7.5f32 * s, 3.0f32 * s), thin)
+            c.arc(ui.canvas.Pt.new(15.5f32 * s, 14.2f32 * s), 1.8f32 * s, 0.0f32, 6.2831853f32, st)
+        },
+        .Gradient => {
+            let g0 = ui.canvas.Pt.new(3.5f32 * s, 3.5f32 * s)
+            let g1 = ui.canvas.Pt.new(16.5f32 * s, 3.5f32 * s)
+            let g2 = ui.canvas.Pt.new(16.5f32 * s, 16.5f32 * s)
+            let g3 = ui.canvas.Pt.new(3.5f32 * s, 16.5f32 * s)
+            c.line(g0, g1, thin); c.line(g1, g2, thin); c.line(g2, g3, thin); c.line(g3, g0, thin)
+            c.line(ui.canvas.Pt.new(6.2f32 * s, 13.8f32 * s), ui.canvas.Pt.new(13.8f32 * s, 6.2f32 * s), st)
+            c.arc(ui.canvas.Pt.new(6.2f32 * s, 13.8f32 * s), 1.6f32 * s, 0.0f32, 6.2831853f32, st)
+            c.arc(ui.canvas.Pt.new(13.8f32 * s, 6.2f32 * s), 1.6f32 * s, 0.0f32, 6.2831853f32, st)
+        },
+        .Text => {
+            c.line(ui.canvas.Pt.new(4.2f32 * s, 4.5f32 * s), ui.canvas.Pt.new(15.8f32 * s, 4.5f32 * s), ui.canvas.StrokeStyle { width: 2.2f32 * s, ink, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(10.0f32 * s, 4.5f32 * s), ui.canvas.Pt.new(10.0f32 * s, 16.2f32 * s), ui.canvas.StrokeStyle { width: 2.2f32 * s, ink, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(7.2f32 * s, 16.2f32 * s), ui.canvas.Pt.new(12.8f32 * s, 16.2f32 * s), thin)
+        },
+        .Shape => {
+            let tl = ui.canvas.Pt.new(3.5f32 * s, 3.5f32 * s)
+            let tr = ui.canvas.Pt.new(12.0f32 * s, 3.5f32 * s)
+            let br = ui.canvas.Pt.new(12.0f32 * s, 12.0f32 * s)
+            let bl = ui.canvas.Pt.new(3.5f32 * s, 12.0f32 * s)
+            c.line(tl, tr, st); c.line(tr, br, st); c.line(br, bl, st); c.line(bl, tl, st)
+            c.arc(ui.canvas.Pt.new(12.5f32 * s, 12.5f32 * s), 4.5f32 * s, 0.0f32, 6.2831853f32, st)
+        },
+        .Pen => {
+            let tip = ui.canvas.Pt.new(10.0f32 * s, 3.0f32 * s)
+            let lft = ui.canvas.Pt.new(5.0f32 * s, 11.5f32 * s)
+            let rgt = ui.canvas.Pt.new(15.0f32 * s, 11.5f32 * s)
+            let bl = ui.canvas.Pt.new(6.8f32 * s, 16.5f32 * s)
+            let br = ui.canvas.Pt.new(13.2f32 * s, 16.5f32 * s)
+            c.line(tip, lft, st); c.line(tip, rgt, st)
+            c.line(lft, bl, st); c.line(rgt, br, st); c.line(bl, br, st)
+            c.line(tip, ui.canvas.Pt.new(10.0f32 * s, 10.0f32 * s), thin)
+            c.arc(ui.canvas.Pt.new(10.0f32 * s, 10.8f32 * s), 1.3f32 * s, 0.0f32, 6.2831853f32, thin)
+        },
+        .Smudge => {
+            c.line(ui.canvas.Pt.new(5.0f32 * s, 15.0f32 * s), ui.canvas.Pt.new(11.0f32 * s, 6.0f32 * s), ui.canvas.StrokeStyle { width: 2.5f32 * s, ink, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(9.5f32 * s, 15.5f32 * s), ui.canvas.Pt.new(15.5f32 * s, 9.5f32 * s), st)
+            c.arc(ui.canvas.Pt.new(11.5f32 * s, 5.2f32 * s), 1.8f32 * s, 0.0f32, 6.2831853f32, thin)
+        },
+        .BlurBrush => {
+            c.line(ui.canvas.Pt.new(10.0f32 * s, 3.5f32 * s), ui.canvas.Pt.new(5.5f32 * s, 11.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(10.0f32 * s, 3.5f32 * s), ui.canvas.Pt.new(14.5f32 * s, 11.5f32 * s), st)
+            c.arc(ui.canvas.Pt.new(10.0f32 * s, 12.2f32 * s), 4.5f32 * s, 0.0f32, 3.1415926f32, st)
+        },
+        .DodgeBurn => {
+            c.arc(ui.canvas.Pt.new(12.2f32 * s, 7.8f32 * s), 4.2f32 * s, 0.0f32, 6.2831853f32, st)
+            c.line(ui.canvas.Pt.new(9.2f32 * s, 10.8f32 * s), ui.canvas.Pt.new(4.0f32 * s, 16.0f32 * s), ui.canvas.StrokeStyle { width: 2.2f32 * s, ink, caps: ui.CAP_ROUND })
+        },
+        .Clone => {
+            c.arc(ui.canvas.Pt.new(10.0f32 * s, 6.0f32 * s), 2.6f32 * s, 0.0f32, 6.2831853f32, st)
+            c.line(ui.canvas.Pt.new(10.0f32 * s, 8.6f32 * s), ui.canvas.Pt.new(10.0f32 * s, 12.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(4.0f32 * s, 13.0f32 * s), ui.canvas.Pt.new(16.0f32 * s, 13.0f32 * s), ui.canvas.StrokeStyle { width: 2.4f32 * s, ink, caps: ui.CAP_ROUND })
+            c.line(ui.canvas.Pt.new(4.5f32 * s, 16.2f32 * s), ui.canvas.Pt.new(15.5f32 * s, 16.2f32 * s), thin)
+        },
+        .Healing => {
+            c.line(ui.canvas.Pt.new(4.8f32 * s, 12.5f32 * s), ui.canvas.Pt.new(12.5f32 * s, 4.8f32 * s), st)
+            c.line(ui.canvas.Pt.new(7.5f32 * s, 15.2f32 * s), ui.canvas.Pt.new(15.2f32 * s, 7.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(4.8f32 * s, 12.5f32 * s), ui.canvas.Pt.new(7.5f32 * s, 15.2f32 * s), st)
+            c.line(ui.canvas.Pt.new(12.5f32 * s, 4.8f32 * s), ui.canvas.Pt.new(15.2f32 * s, 7.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(8.5f32 * s, 8.5f32 * s), ui.canvas.Pt.new(11.5f32 * s, 11.5f32 * s), thin)
+        },
+        .LassoFill => {
+            c.arc(ui.canvas.Pt.new(10.0f32 * s, 8.5f32 * s), 5.2f32 * s, 0.0f32, 6.2831853f32, st)
+            c.line(ui.canvas.Pt.new(7.5f32 * s, 8.5f32 * s), ui.canvas.Pt.new(12.5f32 * s, 8.5f32 * s), st)
+            c.line(ui.canvas.Pt.new(10.0f32 * s, 6.0f32 * s), ui.canvas.Pt.new(10.0f32 * s, 11.0f32 * s), st)
+            c.line(ui.canvas.Pt.new(7.5f32 * s, 14.0f32 * s), ui.canvas.Pt.new(11.5f32 * s, 17.2f32 * s), thin)
+        },
+        .LassoEraser => {
+            let dash = ui.canvas.StrokeStyle { width: 1.6f32 * s, ink, dash_period: 4.0f32 * s, dash_duty: 0.55f32, caps: ui.CAP_DASH }
+            c.arc(ui.canvas.Pt.new(10.0f32 * s, 9.0f32 * s), 5.2f32 * s, 0.0f32, 6.2831853f32, dash)
+            c.line(ui.canvas.Pt.new(7.5f32 * s, 6.5f32 * s), ui.canvas.Pt.new(12.5f32 * s, 11.5f32 * s), thin)
+            c.line(ui.canvas.Pt.new(12.5f32 * s, 6.5f32 * s), ui.canvas.Pt.new(7.5f32 * s, 11.5f32 * s), thin)
+        },
+        .CopyPen => {
+            c.arc(ui.canvas.Pt.new(8.0f32 * s, 8.5f32 * s), 4.2f32 * s, 0.0f32, 6.2831853f32, thin)
+            c.arc(ui.canvas.Pt.new(12.0f32 * s, 11.5f32 * s), 4.2f32 * s, 0.0f32, 6.2831853f32, st)
+        },
+    }
+}

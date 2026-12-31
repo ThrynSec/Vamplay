@@ -1,0 +1,90 @@
+namespace bs_studio
+
+priv fn run_dialog_cmd(program: str, move args: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = move args
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        _ => return .None
+    }
+    let path = out.stdout.trim()
+    if path.is_empty() { .None } else { .Some(path) }
+}
+
+/// Opens a native OS "Open File" popup dialog for importing video/audio media.
+/// Uses native Windows Explorer (`OpenFileDialog` with UTF-8 output and no console flash),
+/// Linux/WSL2 `zenity` (fallback `kdialog`), or macOS `osascript`.
+pub fn pick_media_file() -> Option<str> needs { std.sys.Process } {
+    match std.os.target() {
+        .Windows => {
+            let ps = r#"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='Import Media - Vamplay'; $d.Filter='Media Files (*.mp4;*.mov;*.m4v;*.mkv;*.webm;*.h264;*.wav;*.mp3;*.flac;*.ogg;*.opus)|*.mp4;*.mov;*.m4v;*.mkv;*.webm;*.h264;*.wav;*.mp3;*.flac;*.ogg;*.opus|Video (*.mp4;*.mov;*.mkv;*.webm;*.h264)|*.mp4;*.mov;*.m4v;*.mkv;*.webm;*.h264|Audio (*.wav;*.mp3;*.flac;*.ogg;*.opus)|*.wav;*.mp3;*.flac;*.ogg;*.opus|All Files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) }"#
+            run_dialog_cmd("powershell.exe", ["-NoProfile", "-STA", "-Command", ps])
+        }
+        .Linux => {
+            let z = run_dialog_cmd("zenity", [
+                "--file-selection"
+                "--title=Import Media - Vamplay"
+                "--file-filter=Media Files | *.mp4 *.mov *.m4v *.h264 *.wav *.mp3 *.flac *.ogg *.opus"
+                "--file-filter=All Files | *"
+            ])
+            if z.is_some() { return z }
+            run_dialog_cmd("kdialog", ["--getopenfilename", ".", "*.mp4 *.mov *.h264 *.wav *.mp3 *.flac *.ogg *.opus"])
+        }
+        .MacOs => {
+            run_dialog_cmd("osascript", ["-e", "POSIX path of (choose file with prompt \"Import Media - Vamplay\")"])
+        }
+        _ => .None
+    }
+}
+
+/// Opens a native OS "Open Project" popup dialog for `.vmpl` files.
+pub fn pick_open_bshot() -> Option<str> needs { std.sys.Process } {
+    match std.os.target() {
+        .Windows => {
+            let ps = r#"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='Open Vamplay Project'; $d.Filter='Vamplay Project (*.vmpl)|*.vmpl|Legacy (*.bshot)|*.bshot|All Files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) }"#
+            run_dialog_cmd("powershell.exe", ["-NoProfile", "-STA", "-Command", ps])
+        }
+        .Linux => {
+            run_dialog_cmd("zenity", ["--file-selection", "--title=Open Vamplay Project", "--file-filter=Vamplay Project | *.vmpl *.bshot"])
+        }
+        .MacOs => {
+            run_dialog_cmd("osascript", ["-e", "POSIX path of (choose file with prompt \"Open Vamplay Project\")"])
+        }
+        _ => .None
+    }
+}
+
+/// Opens a native OS "Save Project" popup dialog for `.vmpl` files.
+pub fn pick_save_bshot() -> Option<str> needs { std.sys.Process } {
+    match std.os.target() {
+        .Windows => {
+            let ps = r#"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.SaveFileDialog; $d.Title='Save Vamplay Project'; $d.Filter='Vamplay Project (*.vmpl)|*.vmpl'; $d.DefaultExt='vmpl'; $d.FileName='project.vmpl'; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) }"#
+            run_dialog_cmd("powershell.exe", ["-NoProfile", "-STA", "-Command", ps])
+        }
+        .Linux => {
+            run_dialog_cmd("zenity", ["--file-selection", "--save", "--confirm-overwrite", "--title=Save Vamplay Project", "--filename=project.vmpl"])
+        }
+        .MacOs => {
+            run_dialog_cmd("osascript", ["-e", "POSIX path of (choose file name with prompt \"Save Vamplay Project\" default name \"project.vmpl\")"])
+        }
+        _ => .None
+    }
+}
+
+/// Opens a native OS file picker for `.srt` or `.vtt` caption files (M12).
+pub fn pick_srt_file() -> Option<str> needs { std.sys.Process } {
+    match std.os.target() {
+        .Windows => {
+            let ps = r#"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='Import Captions (.srt / .vtt)'; $d.Filter='Captions (*.srt;*.vtt)|*.srt;*.vtt|All Files (*.*)|*.*'; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) }"#
+            run_dialog_cmd("powershell.exe", ["-NoProfile", "-STA", "-Command", ps])
+        }
+        .Linux => {
+            run_dialog_cmd("zenity", ["--file-selection", "--title=Import Captions", "--file-filter=Captions | *.srt *.vtt"])
+        }
+        .MacOs => {
+            run_dialog_cmd("osascript", ["-e", "POSIX path of (choose file with prompt \"Import Captions\")"])
+        }
+        _ => .None
+    }
+}

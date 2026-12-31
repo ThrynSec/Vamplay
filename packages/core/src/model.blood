@@ -1,0 +1,425 @@
+namespace bs_core
+
+/// 8-bit sRGB color stored in Project Graph and .bshot files.
+@derive(Copy, Eq, std.Json)
+pub struct Rgba8 {
+    pub r: u8 = 0
+    pub g: u8 = 0
+    pub b: u8 = 0
+    pub a: u8 = 255
+}
+
+pub fn Rgba8.rgb(r: u8, g: u8, b: u8) -> Rgba8 {
+    Rgba8 { r: r, g: g, b: b, a: 255 }
+}
+
+pub fn Rgba8.rgba(r: u8, g: u8, b: u8, a: u8) -> Rgba8 {
+    Rgba8 { r: r, g: g, b: b, a: a }
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum MediaKind {
+    Video
+    Audio
+    Image
+    RevBundle
+}
+
+@derive(std.Json)
+pub struct MediaAsset {
+    pub id: u64 = 0
+    pub name: str = ""
+    pub path: str = ""
+    pub kind: MediaKind = .Video
+    pub duration_ms: u64 = 5000
+    pub width: u64 = 1920
+    pub height: u64 = 1080
+    pub fps: f64 = 30.0
+    pub sample_rate: u64 = 48000
+    pub channels: u64 = 2
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum TrackKind {
+    Video
+    Audio
+    Annotation
+    Caption
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum BlendMode {
+    Normal
+    Multiply
+    Screen
+    Overlay
+    SoftLight
+    HardLight
+    Add
+    Difference
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Easing {
+    Linear
+    EaseIn
+    EaseOut
+    EaseInOut
+    Hold
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum AnimProp {
+    PosX
+    PosY
+    ScaleX
+    ScaleY
+    Rotation
+    Opacity
+}
+
+@derive(Copy, std.Json)
+pub struct Keyframe {
+    pub time_ms: u64 = 0
+    pub value: f64 = 0.0
+    pub easing: Easing = .EaseInOut
+}
+
+@derive(std.Json)
+pub struct KeyframeTrack {
+    pub prop: AnimProp = .PosX
+    pub keys: Vec<Keyframe> = []
+}
+
+@derive(Copy, std.Json)
+pub struct Transform2D {
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub scale_x: f64 = 1.0
+    pub scale_y: f64 = 1.0
+    pub rotation_deg: f64 = 0.0
+    pub anchor_x: f64 = 0.5
+    pub anchor_y: f64 = 0.5
+    pub opacity: f64 = 1.0
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum RevLayout {
+    ScreenOnly
+    CameraOnly
+    BalancedSplit
+    PictureInPicture
+    VerticalSocial9x16
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum RevBgPreset {
+    MidnightGradient
+    CrimsonStudio
+    SlateGrid
+    WarmSunset
+    SolidDark
+}
+
+@derive(Copy, std.Json)
+pub struct RevPackageData {
+    pub screen_asset_id: Option<u64> = .None
+    pub webcam_asset_id: Option<u64> = .None
+    pub sys_audio_asset_id: Option<u64> = .None
+    pub mic_audio_asset_id: Option<u64> = .None
+    pub layout: RevLayout = .PictureInPicture
+    pub bg_preset: RevBgPreset = .MidnightGradient
+    pub corner_radius: f64 = 18.0
+    pub padding_px: f64 = 32.0
+    pub shadow_strength: f64 = 0.45
+    /// 0 = top-left, 1 = top-right, 2 = bottom-left, 3 = bottom-right
+    pub pip_corner: u8 = 3
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum AnnotationKind {
+    CalloutBox
+    Arrow
+    Rectangle
+    Ellipse
+    TextOverlay
+    BlurBox
+    PixelateBox
+    HighlightSpot
+}
+
+@derive(std.Json)
+pub struct AnnotationData {
+    pub kind: AnnotationKind = .CalloutBox
+    pub text: str = "Callout"
+    pub width: f64 = 360.0
+    pub height: f64 = 110.0
+    pub fill_color: Rgba8 = Rgba8 { r: 232, g: 96, b: 91, a: 235 }
+    pub stroke_color: Rgba8 = Rgba8 { r: 255, g: 255, b: 255, a: 255 }
+    pub text_color: Rgba8 = Rgba8 { r: 255, g: 255, b: 255, a: 255 }
+    pub stroke_width: f64 = 3.0
+    pub font_size: f64 = 24.0
+    pub corner_radius: f64 = 12.0
+    pub blur_radius: u64 = 12
+}
+
+@derive(std.Json)
+pub enum ClipKind {
+    Media { asset_id: u64 }
+    RevPackage(RevPackageData)
+    Annotation(AnnotationData)
+    PreComp { comp_id: u64 }
+    NullObject
+    AdjustmentLayer
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum TransitionKind {
+    Fade
+    Dissolve
+    SlideLeft
+    SlideRight
+    WipeLeft
+    ZoomIn
+}
+
+@derive(Copy, std.Json)
+pub struct TransitionSpec {
+    pub kind: TransitionKind = .Fade
+    pub duration_ms: u64 = 500
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum BehaviorKind {
+    PopIn
+    SlideUp
+    Pulse
+    Drift
+    FadeReveal
+}
+
+@derive(Copy, std.Json)
+pub struct BehaviorSpec {
+    pub kind: BehaviorKind = .PopIn
+    pub intensity: f64 = 1.0
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum LutPreset {
+    Identity
+    AgxFilmic
+    WarmCinema
+    CoolTech
+    HighContrastMono
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum EffectKind {
+    DropShadow
+    Border
+    RoundedCorners
+    Vignette
+    CrtRetro
+    ColorGrade
+    DeviceFrame
+    ChromaKey
+}
+
+@derive(Copy, std.Json)
+pub struct EffectSpec {
+    pub id: u64 = 0
+    pub kind: EffectKind = .DropShadow
+    pub enabled: bool = true
+    pub strength: f64 = 0.5
+    pub param_a: f64 = 0.0
+    pub param_b: f64 = 0.0
+    pub lut: LutPreset = .Identity
+    pub label_color: u32 = 0xe8605bu32
+}
+
+@derive(std.Json)
+pub struct Clip {
+    pub id: u64 = 0
+    pub name: str = "Clip"
+    pub kind: ClipKind = .NullObject
+    pub start_ms: u64 = 0
+    pub duration_ms: u64 = 3000
+    pub source_in_ms: u64 = 0
+    pub speed: f64 = 1.0
+    pub parent_clip_id: Option<u64> = .None
+    pub blend_mode: BlendMode = .Normal
+    pub transform: Transform2D = Transform2D {}
+    pub keyframes: Vec<KeyframeTrack> = []
+    pub transition_in: Option<TransitionSpec> = .None
+    pub transition_out: Option<TransitionSpec> = .None
+    pub behavior: Option<BehaviorSpec> = .None
+    pub effects: Vec<EffectSpec> = []
+    pub audio_gain_db: f64 = 0.0
+    pub audio_muted: bool = false
+    pub label_color: u32 = 0x3b82f6u32
+}
+
+@derive(std.Json)
+pub struct Track {
+    pub id: u64 = 0
+    pub name: str = "Track"
+    pub kind: TrackKind = .Video
+    pub muted: bool = false
+    pub solo: bool = false
+    pub locked: bool = false
+    pub visible: bool = true
+    pub height_px: u64 = 52
+    pub clips: Vec<Clip> = []
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum CaptionStyle {
+    ClassicSubtitle
+    BoldSocial
+    KaraokeHighlight
+    MinimalBar
+}
+
+@derive(std.Json)
+pub struct CaptionCue {
+    pub id: u64 = 0
+    pub start_ms: u64 = 0
+    pub end_ms: u64 = 2000
+    pub text: str = ""
+    pub style: CaptionStyle = .BoldSocial
+}
+
+@derive(std.Json)
+pub struct TimelineMarker {
+    pub id: u64 = 0
+    pub time_ms: u64 = 0
+    pub label: str = ""
+    pub color_hex: u32 = 0xe0ae57u32
+}
+
+@derive(Copy, std.Json)
+pub struct GuideConfig {
+    pub show_safe_guides: bool = true
+    pub show_center_cross: bool = true
+    pub show_vertical_9x16: bool = false
+    pub safe_margin_pct: f64 = 0.1
+    pub snap_enabled: bool = true
+}
+
+@derive(std.Json)
+pub struct Composition {
+    pub id: u64 = 1
+    pub name: str = "Main Timeline"
+    pub width: u64 = 1920
+    pub height: u64 = 1080
+    pub fps: f64 = 30.0
+    pub duration_ms: u64 = 15000
+    pub bg_color: Rgba8 = Rgba8 { r: 10, g: 13, b: 18, a: 255 }
+    pub tracks: Vec<Track> = []
+}
+
+@derive(std.Json)
+pub struct Project {
+    pub format_version: u64 = 1
+    pub name: str = "Untitled Project"
+    pub active_comp_id: u64 = 1
+    pub sample_rate: u64 = 48000
+    pub media_bin: Vec<MediaAsset> = []
+    pub compositions: Vec<Composition> = []
+    pub captions: Vec<CaptionCue> = []
+    pub markers: Vec<TimelineMarker> = []
+    pub guides: GuideConfig = GuideConfig {}
+    pub next_id: u64 = 100
+}
+
+pub fn Project.alloc_id(mut p: Project) -> u64 {
+    let id = p.next_id
+    p.next_id = p.next_id + 1u64
+    id
+}
+
+pub fn Project.active_comp_index(p: Project) -> Option<u64> {
+    let mut_i: u64 = 0
+    for c in p.compositions {
+        if c.id == p.active_comp_id {
+            return .Some(mut_i)
+        }
+        mut_i = mut_i + 1u64
+    }
+    if p.compositions.len() > 0u64 { .Some(0u64) } else { .None }
+}
+
+pub fn Project.find_asset(p: Project, asset_id: u64) -> Option<MediaAsset> {
+    for a in p.media_bin {
+        if a.id == asset_id {
+            return .Some(a.clone())
+        }
+    }
+    .None
+}
+
+pub fn Clip.end_ms(c: Clip) -> u64 {
+    c.start_ms + c.duration_ms
+}
+
+pub fn rev_layout_name(l: RevLayout) -> str {
+    match l {
+        .ScreenOnly => "Screen Only"
+        .CameraOnly => "Camera Only"
+        .BalancedSplit => "Balanced Split"
+        .PictureInPicture => "Picture-in-Picture"
+        .VerticalSocial9x16 => "Vertical 9:16"
+    }
+}
+
+pub fn blend_mode_name(b: BlendMode) -> str {
+    match b {
+        .Normal => "Normal"
+        .Multiply => "Multiply"
+        .Screen => "Screen"
+        .Overlay => "Overlay"
+        .SoftLight => "Soft Light"
+        .HardLight => "Hard Light"
+        .Add => "Add"
+        .Difference => "Difference"
+    }
+}
+
+pub fn lut_preset_name(l: LutPreset) -> str {
+    match l {
+        .Identity => "None (Linear)"
+        .AgxFilmic => "AgX Filmic"
+        .WarmCinema => "Warm Cinema"
+        .CoolTech => "Cool Tech"
+        .HighContrastMono => "Mono Noir"
+    }
+}
+
+/// Clean empty project with zero media and 3 ready-to-use empty tracks (Overlays, Video, Audio).
+pub fn blank_project() -> Project {
+    Project {
+        name: "Untitled Project"
+        active_comp_id: 1u64
+        sample_rate: 48000u64
+        media_bin: []
+        compositions: [
+            Composition {
+                id: 1u64
+                name: "Main Timeline"
+                width: 1920u64
+                height: 1080u64
+                fps: 30.0
+                duration_ms: 15000u64
+                tracks: [
+                    Track { id: 1u64, name: "Track 3", kind: .Annotation, clips: [] }
+                    Track { id: 2u64, name: "Track 2", kind: .Video, clips: [] }
+                    Track { id: 3u64, name: "Track 1", kind: .Audio, clips: [] }
+                ]
+            }
+        ]
+        captions: []
+        markers: []
+        guides: GuideConfig {}
+        next_id: 100u64
+    }
+}

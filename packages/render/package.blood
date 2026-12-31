@@ -1,0 +1,18 @@
+/// Bloodshot Studio Render: Deterministic 2D compositor, blend modes, Rev layouts, annotations, transitions, effects, captions, audio mixer, and export.
+Package {
+    name: "bs_render"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "bs_core", source: .Path { path: "../core" } }
+        Dep { name: "bs_media", source: .Path { path: "../media" }, allow_ffi: true }
+        Dep {
+            name: "korotkoff"
+            source: .Git { url: "https://github.com/sithtoast/korotkoff", tag: "v0.4.0" }
+        }
+        Dep { name: "audio", source: .Blood }
+        Dep { name: "audio.sfx", source: .Blood }
+        Dep { name: "color", source: .Blood }
+        Dep { name: "timeline", source: .Blood }
+        Dep { name: "materials", source: .Blood }
+    ]
+}

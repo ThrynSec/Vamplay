@@ -1,0 +1,237 @@
+namespace bs_media
+
+/// Native Windows `winmm.dll` + libc pinned buffer FFI (zero external DLLs; built into Windows SDK).
+pub extern service WinAudio {
+    fn wave_out_open(
+        mut phwo: u64,
+        device_id: u32,
+        @ptr pwfx: [u8],
+        callback: u64,
+        instance: u64,
+        flags: u32
+    ) -> u32 = "waveOutOpen"
+
+    fn wave_out_prepare(hwo: u64, pwh: u64, cbwh: u32) -> u32 = "waveOutPrepareHeader"
+    fn wave_out_unprepare(hwo: u64, pwh: u64, cbwh: u32) -> u32 = "waveOutUnprepareHeader"
+    fn wave_out_write(hwo: u64, pwh: u64, cbwh: u32) -> u32 = "waveOutWrite"
+    fn wave_out_reset(hwo: u64) -> u32 = "waveOutReset"
+    fn wave_out_close(hwo: u64) -> u32 = "waveOutClose"
+
+    fn c_calloc(count: u64, size: u64) -> u64 = "calloc"
+    fn c_free(ptr: u64) = "free"
+    fn c_memcpy_to(dst: u64, @ptr src: [u8], n: u64) -> u64 = "memcpy"
+    fn c_memcpy_from(@ptr mut dst: [u8], src: u64, n: u64) -> u64 = "memcpy"
+}
+
+const AUDIO_RING_SLOTS: u64 = 4u64
+const AUDIO_SLOT_MAX_BYTES: u64 = 32768u64 // Up to 8192 stereo 16-bit frames (~170ms per slot)
+const WAVEHDR_SIZE: u64 = 48u64            // Exact x64 Win32 WAVEHDR byte size
+const WHDR_DONE: u32 = 1u32
+
+@derive(Copy)
+pub struct AudioSlot {
+    pub hdr_ptr: u64 = 0u64
+    pub pcm_ptr: u64 = 0u64
+    pub in_flight: bool = false
+}
+
+/// Real-time 4-buffer ring-queued OS audio output player (M4).
+/// Streams interleaved `f32` stereo PCM to Windows speakers via `winmm.dll` with zero blocking or crackle.
+pub struct AudioPlayer {
+    pub handle: u64 = 0u64
+    pub sample_rate: u64 = 48000u64
+    pub open: bool = false
+    pub slots: [AudioSlot; 4] = [AudioSlot {}; 4]
+}
+
+pub fn AudioPlayer.new(sample_rate: u64) -> AudioPlayer {
+    AudioPlayer { sample_rate: if sample_rate > 0u64 { sample_rate } else { 48000u64 } }
+}
+
+priv fn pack_waveformatex(rate: u32, channels: u16, bits: u16) -> Vec<u8> {
+    let block_align: u16 = channels * (bits / 8u16)
+    let avg_bytes: u32 = rate * block_align.to_u32()
+    let b = std.bytes.Bytes.with_capacity(18u64)
+    b.push_u16_le(1u16)         // WAVE_FORMAT_PCM
+    b.push_u16_le(channels)     // nChannels
+    b.push_u32_le(rate)         // nSamplesPerSec
+    b.push_u32_le(avg_bytes)    // nAvgBytesPerSec
+    b.push_u16_le(block_align)  // nBlockAlign
+    b.push_u16_le(bits)         // wBitsPerSample
+    b.push_u16_le(0u16)         // cbSize
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn pack_wavehdr_x64(data_ptr: u64, byte_len: u32) -> Vec<u8> {
+    let b = std.bytes.Bytes.with_capacity(WAVEHDR_SIZE)
+    b.push_u64_le(data_ptr)     // 0..8:   LPSTR lpData
+    b.push_u32_le(byte_len)     // 8..12:  DWORD dwBufferLength
+    b.push_u32_le(0u32)         // 12..16: DWORD dwBytesRecorded
+    b.push_u64_le(0u64)         // 16..24: DWORD_PTR dwUser
+    b.push_u32_le(0u32)         // 24..28: DWORD dwFlags
+    b.push_u32_le(0u32)         // 28..32: DWORD dwLoops
+    b.push_u64_le(0u64)         // 32..40: WAVEHDR *lpNext
+    b.push_u64_le(0u64)         // 40..48: DWORD_PTR reserved
+    std.bytes.Bytes.into_vec(move b)
+}
+
+priv fn read_wavehdr_flags(hdr_ptr: u64) -> u32 needs { WinAudio } {
+    let buf: Vec<u8> = Vec.filled(4u64, 0u8)
+    let _ = WinAudio.c_memcpy_from(mut buf, hdr_ptr + 24u64, 4u64)
+    buf[0u64].to_u32()
+        | (buf[1u64].to_u32() << 8u32)
+        | (buf[2u64].to_u32() << 16u32)
+        | (buf[3u64].to_u32() << 24u32)
+}
+
+pub fn AudioPlayer.start(mut p: AudioPlayer) -> bool needs { WinAudio } {
+    if p.open { return true }
+    if !(std.os.target() is .Windows) { return false }
+    let rate = p.sample_rate.to_u32()
+    let wfx = pack_waveformatex(rate, 2u16, 16u16)
+    let h: u64 = 0u64
+    // WAVE_MAPPER = 0xFFFFFFFF
+    let res = WinAudio.wave_out_open(mut h, 0xffffffffu32, wfx.view_of(), 0u64, 0u64, 0u32)
+    if res != 0u32 || h == 0u64 { return false }
+
+    // Allocate 4 pinned WAVEHDR + PCM buffers
+    for i in 0u64..AUDIO_RING_SLOTS {
+        let hp = WinAudio.c_calloc(1u64, WAVEHDR_SIZE)
+        let pp = WinAudio.c_calloc(1u64, AUDIO_SLOT_MAX_BYTES)
+        p.slots[i] = AudioSlot { hdr_ptr: hp, pcm_ptr: pp, in_flight: false }
+    }
+    p.handle = h
+    p.open = true
+    true
+}
+
+/// Reclaims any ring buffer slots whose playback has completed (`WHDR_DONE`).
+pub fn AudioPlayer.reclaim_done(mut p: AudioPlayer) -> u64 needs { WinAudio } {
+    if !p.open || p.handle == 0u64 { return 0u64 }
+    let free_count: u64 = 0u64
+    for i in 0u64..AUDIO_RING_SLOTS {
+        if p.slots[i].in_flight {
+            let flags = read_wavehdr_flags(p.slots[i].hdr_ptr)
+            if (flags & WHDR_DONE) != 0u32 {
+                let _ = WinAudio.wave_out_unprepare(p.handle, p.slots[i].hdr_ptr, WAVEHDR_SIZE.to_u32())
+                p.slots[i].in_flight = false
+                free_count = free_count + 1u64
+            }
+        } else {
+            free_count = free_count + 1u64
+        }
+    }
+    free_count
+}
+
+/// Returns how many ring slots are currently queued in the OS audio driver.
+pub fn AudioPlayer.in_flight_count(p: AudioPlayer) -> u64 {
+    let n: u64 = 0u64
+    for i in 0u64..AUDIO_RING_SLOTS {
+        if p.slots[i].in_flight { n = n + 1u64 }
+    }
+    n
+}
+
+/// Converts stereo `f32` samples to packed PCM16 little-endian bytes for OS playback.
+pub fn f32_to_pcm16_le(samples: [f32]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(samples.len() * 2u64)
+    for s in samples {
+        let clamped = std.num.clamp(s, -1.0f32, 1.0f32)
+        let pcm_i = (clamped * 32767.0f32).to_i64()
+        out.push_u16_le((pcm_i & 0xffff).to_u16())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+/// Pushes an interleaved stereo `f32` chunk into the next free OS audio ring slot.
+/// Returns `true` if queued, or `false` if all slots are currently busy or audio isn't open.
+pub fn AudioPlayer.push_samples(mut p: AudioPlayer, samples: [f32]) -> bool needs { WinAudio } {
+    if !p.open || p.handle == 0u64 || samples.is_empty() { return false }
+    let _ = p.reclaim_done()
+    let pcm = f32_to_pcm16_le(samples)
+    let nbytes = std.num.min(pcm.len(), AUDIO_SLOT_MAX_BYTES)
+    if nbytes == 0u64 { return false }
+
+    for i in 0u64..AUDIO_RING_SLOTS {
+        if !p.slots[i].in_flight && p.slots[i].hdr_ptr != 0u64 && p.slots[i].pcm_ptr != 0u64 {
+            let _ = WinAudio.c_memcpy_to(p.slots[i].pcm_ptr, pcm.view_of(), nbytes)
+            let hdr_bytes = pack_wavehdr_x64(p.slots[i].pcm_ptr, nbytes.to_u32())
+            let _ = WinAudio.c_memcpy_to(p.slots[i].hdr_ptr, hdr_bytes.view_of(), WAVEHDR_SIZE)
+            let r1 = WinAudio.wave_out_prepare(p.handle, p.slots[i].hdr_ptr, WAVEHDR_SIZE.to_u32())
+            if r1 == 0u32 {
+                let r2 = WinAudio.wave_out_write(p.handle, p.slots[i].hdr_ptr, WAVEHDR_SIZE.to_u32())
+                if r2 == 0u32 {
+                    p.slots[i].in_flight = true
+                    return true
+                }
+                let _ = WinAudio.wave_out_unprepare(p.handle, p.slots[i].hdr_ptr, WAVEHDR_SIZE.to_u32())
+            }
+            return false
+        }
+    }
+    false
+}
+
+/// Immediately silences and flushes all queued audio buffers (call on Pause / Seek / Stop).
+pub fn AudioPlayer.flush(mut p: AudioPlayer) needs { WinAudio } {
+    if !p.open || p.handle == 0u64 { return }
+    if std.os.target() is .Windows {
+        let _ = WinAudio.wave_out_reset(p.handle)
+        for i in 0u64..AUDIO_RING_SLOTS {
+            if p.slots[i].in_flight && p.slots[i].hdr_ptr != 0u64 {
+                let _ = WinAudio.wave_out_unprepare(p.handle, p.slots[i].hdr_ptr, WAVEHDR_SIZE.to_u32())
+                p.slots[i].in_flight = false
+            }
+        }
+    }
+}
+
+pub fn AudioPlayer.stop(mut p: AudioPlayer) needs { WinAudio } {
+    if !p.open || p.handle == 0u64 { return }
+    p.flush()
+    if std.os.target() is .Windows {
+        let _ = WinAudio.wave_out_close(p.handle)
+        for i in 0u64..AUDIO_RING_SLOTS {
+            if p.slots[i].hdr_ptr != 0u64 { WinAudio.c_free(p.slots[i].hdr_ptr) }
+            if p.slots[i].pcm_ptr != 0u64 { WinAudio.c_free(p.slots[i].pcm_ptr) }
+            p.slots[i] = AudioSlot {}
+        }
+    }
+    p.handle = 0u64
+    p.open = false
+}
+
+/// Synthesizes a clean studio demo stereo audio track (warm ambient chord progression)
+/// so the demo project plays audible stereo sound immediately upon pressing Space/Play.
+pub fn synthesize_demo_audio(duration_ms: u64, sample_rate: u64) -> AudioBuffer {
+    let rate = if sample_rate > 0u64 { sample_rate } else { 48000u64 }
+    let total_frames = (duration_ms * rate) / 1000u64
+    let out: Vec<f32> = Vec.with_capacity(total_frames * 2u64)
+    let tau: f64 = 6.283185307179586
+    let inv_rate: f64 = 1.0 / rate.to_f64()
+    // 4-bar chord progression (A minor -> F major -> C major -> G major, 3.5s each)
+    let bar_frames = std.num.max((3500u64 * rate) / 1000u64, 1u64)
+    for f in 0u64..total_frames {
+        let t = f.to_f64() * inv_rate
+        let bar = (f / bar_frames) % 4u64
+        let (f1, f2, f3): (f64, f64, f64) = match bar {
+            0u64 => (220.0, 261.63, 329.63) // Am
+            1u64 => (174.61, 220.0, 261.63) // F
+            2u64 => (261.63, 329.63, 392.0) // C
+            _ => (196.0, 246.94, 293.66)    // G
+        }
+        let bar_pos = (f % bar_frames).to_f64() / bar_frames.to_f64()
+        let env = if bar_pos < 0.04 { bar_pos / 0.04 } else if bar_pos > 0.90 { (1.0 - bar_pos) / 0.10 } else { 1.0 }
+        let pulse = 0.72 + 0.28 * std.f64.sin(tau * 2.0 * t)
+        let pad_l = (std.f64.sin(tau * f1 * t) * 0.45
+            + std.f64.sin(tau * f2 * t) * 0.30
+            + std.f64.sin(tau * f3 * t) * 0.25) * 0.18 * env * pulse
+        let pad_r = (std.f64.sin(tau * f1 * t + 0.12) * 0.45
+            + std.f64.sin(tau * f2 * t + 0.24) * 0.30
+            + std.f64.sin(tau * f3 * t + 0.36) * 0.25) * 0.18 * env * pulse
+        out.push(pad_l.to_f32())
+        out.push(pad_r.to_f32())
+    }
+    AudioBuffer { sample_rate: rate, channels: 2u64, samples: move out }
+}

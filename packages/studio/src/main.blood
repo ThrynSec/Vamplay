@@ -1,0 +1,1484 @@
+namespace bs_studio
+
+fn draw(s: StudioState, mut v: ui.View<Msg>) {
+    let theme_mode = vampire_ui.kit_theme_for(s.studio_theme)
+    let p = serumui.palette(theme_mode, .CrimsonNocturne)
+    let t = studio_theme_for(s.studio_theme)
+
+    let root_st = v.style(ui.Style { bg: .Some(t.canvas_bg) })
+    let topbar_st = v.style(ui.Style {
+        bg: .Some(t.chrome_tint)
+        pad: ui.Insets.xy(10.0, 4.0)
+    })
+    let statusbar_st = v.style(ui.Style {
+        bg: .Some(t.bar_bg)
+        pad: ui.Insets.xy(10.0, 2.0)
+    })
+    let accent_line_st = v.style(ui.Style { bg: .Some(t.crimson_hairline) })
+    let sep_st = v.style(ui.Style { bg: .Some(t.hairline) })
+    let rec_dot_st = v.style(ui.Style { bg: .Some(t.accent_bright), corners: .Capsule })
+    let brand_st = v.style(ui.Style { font: ui.Font.sized(11.5, ui.FACE_MEDIUM), color: .Some(t.text) })
+    let muted_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_REGULAR), color: .Some(t.text_muted) })
+    let dim_mono = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MONO), color: .Some(t.text_muted) })
+    let sm_sec = serumui.components.ButtonSpec { kind: .Secondary, size: .Sm }
+    let sm_pri = serumui.components.ButtonSpec { kind: .Primary, size: .Sm }
+    let zoom_pct = (s.viewport_zoom * 100.0 + 0.5).to_u64()
+
+    v.stack("studio_window_stack", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("studio_root", ui.Box { w: .Fill, h: .Fill, gap: 0.0, style: root_st }) { mut v =>
+        // Vampix Red Flush Top Chrome Bar (Burgundy-Obsidian Tint | Flat Borderless Actions | Zoom & Tools | Crimson Export | ? Shortcuts)
+        v.row("app_topbar", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, align: .Center, gap: 4.0, style: topbar_st }) { mut v =>
+            let imp_btn_st = v.style(ui.Style {
+                bg: .Some(t.card_active_bg)
+                hover_bg: .Some(t.tile_hover)
+                border: .Some(t.accent)
+                border_w: 1.0
+                radius: 4.0
+                pad: ui.Insets.xy(8.0, 3.0)
+            })
+            v.row("top_imp", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, gap: 6.0, style: imp_btn_st }) { mut v =>
+                v.rect("brand_dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: rec_dot_st })
+                v.decorative()
+                v.text("imp_lbl", "Import", brand_st)
+                v.decorative()
+            }
+            v.on_click(.ImportFileFromDisk)
+            vampix_flat_btn(mut v, "btn_save_t", "Save", false, t, .SaveBshot)
+            vampix_flat_btn(mut v, "btn_load_t", "Open", false, t, .LoadBshot)
+            vampix_vsep(mut v, "top_s1", 16.0, t)
+            studio_icon_btn(mut v, "top_undo", .Undo, false, !s.bus.can_undo(), t, .Undo)
+            studio_icon_btn(mut v, "top_redo", .Redo, false, !s.bus.can_redo(), t, .Redo)
+            vampix_vsep(mut v, "top_s2", 16.0, t)
+            // Vampix-Style Preview Zoom Strip (`-` | `100%` | `+` | `Fit`)
+            vampix_flat_btn(mut v, "top_zm_out", "-", false, t, .ViewportZoomDelta(-1.0))
+            vampix_val_box(mut v, "top_zm_val", "${zoom_pct}%", t, .ViewportZoomReset)
+            vampix_flat_btn(mut v, "top_zm_in", "+", false, t, .ViewportZoomDelta(1.0))
+            vampix_flat_btn(mut v, "top_zm_fit", "Fit", s.viewport_zoom > 0.98 && s.viewport_zoom < 1.02, t, .ViewportZoomReset)
+            v.space()
+            // Center Canvas Tool Strip (Select | Hand | Crop | Guides | Preview Res)
+            studio_icon_btn(mut v, "ct_sel", .SelectCursor, s.canvas_tool == 0u8, false, t, .SetCanvasTool(0u8))
+            studio_icon_btn(mut v, "ct_pan", .HandPan, s.canvas_tool == 1u8, false, t, .SetCanvasTool(1u8))
+            studio_icon_btn(mut v, "ct_crp", .CropFrame, s.canvas_tool == 2u8, false, t, .SetCanvasTool(2u8))
+            studio_icon_btn(mut v, "vp_safe", .GuidesGrid, s.project.guides.show_safe_guides, false, t, .ToggleSafeGuides)
+            vampix_vsep(mut v, "top_s3", 16.0, t)
+            vampix_val_box(mut v, "vp_prev_res", preview_res_label(s.preview_res), t, .CyclePreviewRes)
+            v.space()
+            let exp_btn_st = v.style(ui.Style {
+                bg: .Some(t.accent)
+                hover_bg: .Some(t.accent_bright)
+                radius: 4.0
+                pad: ui.Insets.xy(10.0, 3.0)
+            })
+            let exp_txt_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)) })
+            v.row("btn_export", ui.Box { w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, gap: 5.0, style: exp_btn_st }) { mut v =>
+                draw_icon(mut v, "exp_ic", .ExportShare, 12.0, ui.Color.from_rgb(0xffffffu32, 1.0))
+                v.decorative()
+                v.text("exp_lb", "Export", exp_txt_st)
+                v.decorative()
+            }
+            v.on_click(.ToggleExportSheet)
+            vampix_vsep(mut v, "top_s4", 16.0, t)
+            vampix_flat_btn(mut v, "btn_theme_sw", vampire_ui.studio_theme_name(s.studio_theme), false, t, .ToggleTheme)
+            vampix_flat_btn(mut v, "btn_help_keys", "?", s.shortcuts_open, t, .ToggleShortcuts)
+        }
+
+        // Signature Subtle Crimson Hairline under Top Chrome (Vampix Red)
+        v.rect("top_accent_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: accent_line_st })
+
+        // Middle Flush Workspace: Left Rail+Drawer | Expansive Center Canvas | Collapsible Right Properties
+        v.row("middle_workspace", ui.Box { w: .Fill, h: .Fill, gap: 0.0 }) { mut v =>
+            draw_left_panel(s, mut v, p, t)
+            draw_viewport(s, mut v, p, t)
+            draw_inspector(s, mut v, p, t)
+        }
+
+        v.rect("tl_top_sep", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: sep_st })
+
+        // Full-Width Flush Bottom Timeline / Keyframe Lanes / Graph Editor
+        draw_timeline(s, mut v, p, t)
+
+        // Vampix-Style Bottom Contextual Shortcut & Status Bar
+        v.rect("sb_top_rule", ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: accent_line_st })
+        v.row("studio_statusbar", ui.Box { w: .Fill, h: .Fixed { pt: 22.0 }, align: .Center, gap: 8.0, style: statusbar_st }) { mut v =>
+            v.text("sb_hint", s.status_text, muted_st)
+            v.space()
+            let audio_lbl = if s.master_muted { "Audio: Muted (M)" } else { "Audio: 48kHz Stereo" }
+            v.text("sb_audio", audio_lbl, dim_mono)
+            vampix_vsep(mut v, "sb_sep", 11.0, t)
+            v.text("sb_zoom", "Zoom ${zoom_pct}%", dim_mono)
+        }
+        }
+
+        // Floating Cross-Panel Drag-and-Drop Ghost Pill (follows cursor across the entire window!)
+        if s.active_payload is .Some(pl) {
+            let gx = std.num.max(s.drag_win_x + 12.0, 0.0)
+            let gy = std.num.max(s.drag_win_y - 12.0, 0.0)
+            let ghost_st = v.style(ui.Style {
+                bg: .Some(t.accent)
+                border: .Some(ui.Color.from_rgb(0xffffffu32, 0.8))
+                border_w: 1.0
+                radius: 6.0
+                pad: ui.Insets.xy(10.0, 5.0)
+            })
+            let ghost_txt = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(ui.Color.from_rgb(0xffffffu32, 1.0)) })
+            let g_pad = ui.Insets { left: gx, top: gy, right: 0.0, bottom: 0.0, specified: true }
+            v.row("drag_ghost_wrap", ui.Box { w: .Hug, h: .Hug, pad: g_pad }) { mut v =>
+                v.decorative()
+                v.row("drag_ghost_pill", ui.Box { style: ghost_st }) { mut v =>
+                    v.decorative()
+                    v.text("drag_ghost_t", payload_label(pl), ghost_txt)
+                }
+            }
+        }
+    }
+
+    // Command Palette Overlay
+    if s.cmd_palette_open {
+        let items: [str; 6] = [
+            "Split Selected Clip at Playhead"
+            "Switch Rev Layout -> Picture-in-Picture"
+            "Switch Rev Layout -> Balanced Split"
+            "Run BloodSpark SmartFocus Auto-Zoom"
+            "Save Project (.vmpl)"
+            "Open Export Queue"
+        ]
+        serumui.components.command_palette(mut v, "studio_cmd_pal", "", items, 0u64, p, |i| Msg.RunPaletteItem(i), .ToggleCmdPalette)
+    }
+
+    // Local Export Queue Sheet (Zero FFmpeg: Pure-Blood BMP, PPM, WAV, Korotkoff AAC, SRT, VTT)
+    if s.export_sheet_open {
+        serumui.components.sheet(mut v, "export_sheet", "Local Export Queue (Pure Blood · Zero FFmpeg)", p, |mut v| {
+            v.text("ex_desc", "Exports directly to ./exports/ using Pure-Blood compositor & Korotkoff AAC.", muted_st)
+            v.row("ex_row_1", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                vampix_action_pill(mut v, "ex_gif", "Animated GIF (.gif)", true, t, .RunExport(.AnimatedGif))
+                vampix_action_pill(mut v, "ex_mp4", "ISO-BMFF MP4 (.mp4)", true, t, .RunExport(.Mp4AudioContainer))
+                vampix_action_pill(mut v, "ex_bmp", "BMP Still", false, t, .RunExport(.BmpStill))
+                vampix_action_pill(mut v, "ex_ppm", "PPM Seq", false, t, .RunExport(.PpmSequence))
+            }
+            v.row("ex_row_2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                vampix_action_pill(mut v, "ex_aac", "Korotkoff AAC", false, t, .RunExport(.AacAudio))
+                vampix_action_pill(mut v, "ex_wav24", "24-bit WAV", false, t, .RunExport(.Wav24Bloodshot))
+                vampix_action_pill(mut v, "ex_bs", "Bloodshot .blood", false, t, .RunExport(.BloodshotScript))
+                vampix_action_pill(mut v, "ex_srt", ".SRT", false, t, .RunExport(.SrtCaptions))
+                vampix_action_pill(mut v, "ex_vtt", ".VTT", false, t, .RunExport(.VttCaptions))
+            }
+            if !s.export_log.is_empty() {
+                serumui.components.badge(mut v, "ex_res", s.export_log, .Ok, p)
+            }
+        }, .CloseExportSheet)
+    }
+
+    // Keyboard Shortcuts Cheat-Sheet Modal (`?`)
+    if s.shortcuts_open {
+        serumui.components.sheet(mut v, "shortcuts_sheet", "Keyboard Shortcuts", p, |mut v| {
+            let k_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(t.text) })
+            v.text("ks_1", "Space             Play / Pause (48kHz Stereo Audio)", k_st)
+            v.text("ks_2", "J / K / L         Shuttle Reverse / Pause / 2x Fast Forward", k_st)
+            v.text("ks_3", "Left / Right      Step 1 Frame Back / Forward   |   Home: Jump to 00:00", k_st)
+            v.text("ks_4", "S                 Split Selected Clip at Playhead", k_st)
+            v.text("ks_5", "Del / Backspace   Delete Clip   |   Shift+Del: Ripple Delete", k_st)
+            v.text("ks_6", "Ctrl+Z / Ctrl+Y   Undo / Redo   |   Ctrl+S / Ctrl+O / Ctrl+I: Save / Open / Import", k_st)
+            v.text("ks_7", "Scroll Preview    Zoom Preview (25%..400%)   |   0: Fit Preview (100%)", k_st)
+            v.text("ks_8", "+ / -             Zoom Timeline   |   V / H / C: Select / Hand / Crop", k_st)
+            v.text("ks_9", "M / G / P / ?     Mute Audio / Safe Guides / Properties / Shortcuts", k_st)
+        }, .ToggleShortcuts)
+    }
+}
+
+fn on(mut s: StudioState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Process } {
+    let ui_only = match msg {
+        .SelectTab(_) | .ToggleTheme | .ToggleProperties | .SetCanvasTool(_) | .ToggleCmdPalette | .ToggleExportSheet | .CloseExportSheet
+        | .ZoomTimelineIn | .ZoomTimelineOut | .SelectClip(_) | .SetImportPath(_) | .TogglePlay
+        | .ShuttleSlow | .ShuttleFast | .ShuttleReverse | .ToggleSnap | .TimelineWheel(_, _, _, _)
+        | .TimelineScrollbarDown(_) | .TimelineZoomSlider(_) | .TimelinePointerUp
+        | .StartPayloadDrag(_, _, _) | .MovePayloadDrag(_, _) | .SetDockMode(_) | .SetGraphProp(_)
+        | .ToggleGraphMode | .ViewportUp | .GraphCanvasUp | .CycleRevScreenAsset | .CycleRevCamAsset
+        | .ViewportZoomDelta(_) | .ViewportZoomReset | .ToggleShortcuts | .ToggleMasterMute => true
+        _ => false
+    }
+    match move msg {
+        .SelectTab(i) => s.active_tab = tab_from_index(i)
+        .ToggleTheme => {
+            s.studio_theme = match s.studio_theme {
+                .VampixRed => .StudioBlue
+                .StudioBlue => .VampixLight
+                .VampixLight => .VampixRed
+            }
+            s.light_theme = s.studio_theme == .VampixLight
+        }
+        .ToggleProperties => s.properties_open = !s.properties_open
+        .SetCanvasTool(ct) => s.canvas_tool = ct
+        .ToggleCmdPalette => s.cmd_palette_open = !s.cmd_palette_open
+        .RunPaletteItem(i) => {
+            s.cmd_palette_open = false
+            match i {
+                0u64 => {
+                    if s.selected_clip_id is .Some(cid) {
+                        let _ = s.bus.dispatch(mut s.project, .SplitClip { clip_id: cid, split_at_ms: s.playhead_ms })
+                        s.status_text = "Split clip at ${s.playhead_ms}ms"
+                    }
+                }
+                1u64 => {
+                    if s.selected_clip_id is .Some(cid) {
+                        let _ = s.bus.dispatch(mut s.project, .SetRevLayout { clip_id: cid, layout: .PictureInPicture })
+                    }
+                }
+                2u64 => {
+                    if s.selected_clip_id is .Some(cid) {
+                        let _ = s.bus.dispatch(mut s.project, .SetRevLayout { clip_id: cid, layout: .BalancedSplit })
+                    }
+                }
+                3u64 => {
+                    if s.selected_clip() is .Some(c) {
+                        let plan = bs_ai.demo_smart_focus_for_clip(c.duration_ms, 1920u64, 1080u64)
+                        let _ = s.bus.dispatch(mut s.project, .ApplySmartFocus {
+                            clip_id: c.id
+                            focus_times_ms: move plan.times_ms
+                            focus_x: move plan.focus_x
+                            focus_y: move plan.focus_y
+                            zoom_scale: plan.zoom_scale
+                        })
+                        s.status_text = "Applied BloodSpark SmartFocus keyframes"
+                    }
+                }
+                4u64 => s.status_text = "Use Save (.vmpl) button in header"
+                _ => s.export_sheet_open = true
+            }
+        }
+        .ToggleExportSheet => s.export_sheet_open = !s.export_sheet_open
+        .CloseExportSheet => s.export_sheet_open = false
+        .TogglePlay => {
+            s.playing = !s.playing
+            s.playback_rate = 1.0
+            s.last_tick_ns = std.perf.now_ns()
+            s.accum_ms = 0.0
+            s.audio_cursor_ms = s.playhead_ms
+            s.audio_need_flush = true
+            s.status_text = if s.playing { "Playing (1.0x)  |  Space: Pause  |  M: Mute" } else { "Paused at ${s.playhead_ms}ms  |  Space: Play  |  S: Split" }
+        }
+        .ShuttleSlow => {
+            s.playing = true
+            s.playback_rate = 0.5
+            s.last_tick_ns = std.perf.now_ns()
+            s.audio_need_flush = true
+            s.status_text = "Shuttle 0.5x"
+        }
+        .ShuttleFast => {
+            s.playing = true
+            s.playback_rate = 2.0
+            s.last_tick_ns = std.perf.now_ns()
+            s.audio_need_flush = true
+            s.status_text = "Shuttle 2.0x"
+        }
+        .ShuttleReverse => {
+            s.playing = true
+            s.playback_rate = -1.0
+            s.last_tick_ns = std.perf.now_ns()
+            s.audio_need_flush = true
+            s.status_text = "Shuttle -1.0x (Reverse)"
+        }
+        .StepFrameBack => {
+            s.playing = false
+            s.playhead_ms = if s.playhead_ms >= 33u64 { s.playhead_ms - 33u64 } else { 0u64 }
+            s.audio_cursor_ms = s.playhead_ms
+            s.audio_need_flush = true
+            s.viewport_dirty = true
+        }
+        .StepFrameForward => {
+            s.playing = false
+            s.playhead_ms = s.playhead_ms + 33u64
+            s.audio_cursor_ms = s.playhead_ms
+            s.audio_need_flush = true
+            s.viewport_dirty = true
+        }
+        .StepBack => {
+            s.playing = false
+            s.playhead_ms = if s.playhead_ms >= 500u64 { s.playhead_ms - 500u64 } else { 0u64 }
+            s.audio_cursor_ms = s.playhead_ms
+            s.audio_need_flush = true
+            s.viewport_dirty = true
+        }
+        .StepForward => {
+            s.playing = false
+            s.playhead_ms = s.playhead_ms + 500u64
+            s.audio_cursor_ms = s.playhead_ms
+            s.audio_need_flush = true
+            s.viewport_dirty = true
+        }
+        .SeekTo(t) => {
+            s.playhead_ms = t
+            s.audio_cursor_ms = t
+            s.audio_need_flush = true
+            s.viewport_dirty = true
+        }
+        .ViewportZoomDelta(dy) => {
+            if dy != 0.0 {
+                let factor: f32 = if dy > 0.0 { 1.12 } else { 0.89 }
+                s.viewport_zoom = std.num.clamp(s.viewport_zoom * factor, 0.25, 4.0)
+            }
+        }
+        .ViewportZoomReset => {
+            s.viewport_zoom = 1.0
+        }
+        .ToggleShortcuts => {
+            s.shortcuts_open = !s.shortcuts_open
+        }
+        .ToggleMasterMute => {
+            s.master_muted = !s.master_muted
+            s.audio_need_flush = true
+            s.status_text = if s.master_muted { "Master Audio Muted (press M to unmute)" } else { "Master Audio Unmuted" }
+        }
+        .CyclePreviewRes => {
+            s.preview_res = match s.preview_res {
+                .Full => .Half
+                .Half => .Quarter
+                .Quarter => .Full
+            }
+            s.viewport_dirty = true
+        }
+        .ZoomTimelineIn => s.timeline_zoom = std.num.min(s.timeline_zoom + 0.25, 4.0)
+        .ZoomTimelineOut => s.timeline_zoom = std.num.max(s.timeline_zoom - 0.25, 0.25)
+        .ToggleSnap => {
+            s.snap_enabled = !s.snap_enabled
+            s.status_text = if s.snap_enabled { "Magnetic Snap: ON" } else { "Magnetic Snap: OFF" }
+        }
+        .ToggleTrackSolo(tid) => {
+            let _ = s.bus.dispatch(mut s.project, .ToggleTrackSolo { track_id: tid })
+        }
+        .ToggleTrackVisible(tid) => {
+            let _ = s.bus.dispatch(mut s.project, .ToggleTrackVisible { track_id: tid })
+        }
+        .TimelineScrollbarDown(x) => {
+            s.timeline_drag = .DragScrollbar { orig_scroll_x: s.timeline_scroll_x, anchor_x: x }
+            s.timeline_scroll_x = std.num.max((x - 100.0) / 0.35, 0.0)
+        }
+        .TimelineZoomSlider(x) => {
+            s.timeline_drag = .DragZoom
+            let norm = std.num.clamp(x / 104.0, 0.0, 1.0)
+            s.timeline_zoom = 0.25 + norm * 3.75
+        }
+        .TimelineRulerDown(x) => {
+            s.playing = false
+            s.timeline_drag = .ScrubPlayhead
+            s.playhead_ms = tl_px_to_ms(x + s.timeline_scroll_x, s.timeline_zoom)
+            s.audio_cursor_ms = s.playhead_ms
+            s.audio_need_flush = true
+            s.viewport_dirty = true
+        }
+        .TimelineTrackDown(x, y, rect) => {
+            s.tl_canvas_rect = rect
+            s.playing = false
+            let world_x = x + s.timeline_scroll_x
+            let world_y = y + s.timeline_scroll_y
+            let th = tl_track_h(s)
+            let hit_track_idx = if world_y >= 0.0 { (world_y / th).to_u64() } else { 0u64 }
+            let hit_found = false
+            if s.active_comp() is .Some(comp) {
+                if hit_track_idx < comp.tracks.len() {
+                    let tr = comp.tracks[hit_track_idx]
+                    s.selected_track_id = .Some(tr.id)
+                    for c in tr.clips {
+                        let cx0 = tl_ms_to_px(c.start_ms, s.timeline_zoom)
+                        let cw = std.num.max(tl_ms_to_px(c.duration_ms, s.timeline_zoom), 24.0)
+                        let cx1 = cx0 + cw
+                        if world_x >= cx0 && world_x <= cx1 {
+                            s.selected_clip_id = .Some(c.id)
+                            hit_found = true
+                            if !tr.locked {
+                                if world_x <= cx0 + TL_EDGE_GRAB_PX && cw > 30.0 {
+                                    s.bus.begin_drag(s.project, "Trim Clip Left")
+                                    s.timeline_drag = .TrimLeft { clip_id: c.id, orig_start_ms: c.start_ms, orig_dur_ms: c.duration_ms, anchor_x: world_x }
+                                } else if world_x >= cx1 - TL_EDGE_GRAB_PX && cw > 30.0 {
+                                    s.bus.begin_drag(s.project, "Trim Clip Right")
+                                    s.timeline_drag = .TrimRight { clip_id: c.id, orig_dur_ms: c.duration_ms, anchor_x: world_x }
+                                } else {
+                                    s.bus.begin_drag(s.project, "Move Clip")
+                                    s.timeline_drag = .MoveClip { clip_id: c.id, orig_start_ms: c.start_ms, anchor_x: world_x }
+                                }
+                            }
+                            s.status_text = "Selected ${c.name}"
+                            break
+                        }
+                    }
+                }
+            }
+            if !hit_found {
+                // Clicking empty timeline canvas scrubs the playhead directly
+                s.timeline_drag = .ScrubPlayhead
+                s.playhead_ms = tl_px_to_ms(world_x, s.timeline_zoom)
+                s.viewport_dirty = true
+            }
+        }
+        .TimelinePointerMove(x, y, rect) => {
+            if rect.w > 200.0 && rect.h > 80.0 {
+                s.tl_canvas_rect = rect
+            }
+            let world_x = x + s.timeline_scroll_x
+            let world_y = y + s.timeline_scroll_y
+            match s.timeline_drag {
+                .None => {}
+                .ScrubPlayhead => {
+                    s.playhead_ms = tl_px_to_ms(world_x, s.timeline_zoom)
+                    s.viewport_dirty = true
+                }
+                .DragScrollbar { orig_scroll_x, anchor_x } => {
+                    let dx = x - anchor_x
+                    s.timeline_scroll_x = std.num.max(orig_scroll_x + dx / 0.35, 0.0)
+                }
+                .DragZoom => {
+                    let norm = std.num.clamp(x / 104.0, 0.0, 1.0)
+                    s.timeline_zoom = 0.25 + norm * 3.75
+                }
+                .MoveClip { clip_id, orig_start_ms, anchor_x } => {
+                    let dx_px = world_x - anchor_x
+                    let dx_ms_i = ((dx_px / tl_px_per_sec(s.timeline_zoom)) * 1000.0).to_i64()
+                    let raw_i = orig_start_ms.to_i64() + dx_ms_i
+                    let raw_ms = if raw_i > 0 { raw_i.to_u64() } else { 0u64 }
+                    let (snapped, guide) = tl_snap_ms_with_guide(s, raw_ms, clip_id)
+                    s.snap_guide_ms = guide
+                    let target_tid: Option<u64> = .None
+                    if s.active_comp() is .Some(comp) {
+                        let th = tl_track_h(s)
+                        let ti = if world_y >= 0.0 { (world_y / th).to_u64() } else { 0u64 }
+                        if ti < comp.tracks.len() {
+                            target_tid = .Some(comp.tracks[ti].id)
+                        }
+                    }
+                    if target_tid is .Some(tid) {
+                        let _ = bs_core.apply_command(mut s.project, .MoveClipToTrack { clip_id: clip_id, target_track_id: tid, new_start_ms: snapped })
+                    } else {
+                        let _ = bs_core.apply_command(mut s.project, .MoveClip { clip_id: clip_id, new_start_ms: snapped })
+                    }
+                    s.status_text = "Clip #${clip_id} -> ${snapped}ms"
+                    s.viewport_dirty = true
+                }
+                .TrimLeft { clip_id, orig_start_ms, orig_dur_ms, anchor_x } => {
+                    let dx_px = world_x - anchor_x
+                    let dx_ms_i = ((dx_px / tl_px_per_sec(s.timeline_zoom)) * 1000.0).to_i64()
+                    let raw_i = orig_start_ms.to_i64() + dx_ms_i
+                    let max_start = orig_start_ms + orig_dur_ms - 150u64
+                    let raw_ms = if raw_i > 0 { std.num.min(raw_i.to_u64(), max_start) } else { 0u64 }
+                    let (snapped, guide) = tl_snap_ms_with_guide(s, raw_ms, clip_id)
+                    s.snap_guide_ms = guide
+                    let _ = bs_core.apply_command(mut s.project, .TrimClipLeft { clip_id: clip_id, new_start_ms: snapped })
+                    s.viewport_dirty = true
+                }
+                .TrimRight { clip_id, orig_dur_ms, anchor_x } => {
+                    let dx_px = world_x - anchor_x
+                    let dx_ms_i = ((dx_px / tl_px_per_sec(s.timeline_zoom)) * 1000.0).to_i64()
+                    let raw_i = orig_dur_ms.to_i64() + dx_ms_i
+                    let new_dur = if raw_i > 150 { raw_i.to_u64() } else { 150u64 }
+                    s.snap_guide_ms = .None
+                    let _ = bs_core.apply_command(mut s.project, .TrimClip { clip_id: clip_id, new_duration_ms: new_dur })
+                    s.viewport_dirty = true
+                }
+            }
+        }
+        .TimelinePointerUp => {
+            s.snap_guide_ms = .None
+            if !(s.timeline_drag is .None) {
+                s.bus.commit_drag()
+                s.timeline_drag = .None
+            }
+        }
+        .StartPayloadDrag(pl, wx, wy) => {
+            s.active_payload = .Some(pl)
+            s.drag_win_x = wx
+            s.drag_win_y = wy
+            s.drop_target = compute_timeline_drop_target(s, pl, wx, wy)
+            s.status_text = "Dragging ${payload_label(pl)} -> drop onto timeline"
+        }
+        .MovePayloadDrag(wx, wy) => {
+            s.drag_win_x = wx
+            s.drag_win_y = wy
+            if s.active_payload is .Some(pl) {
+                s.drop_target = compute_timeline_drop_target(s, pl, wx, wy)
+            }
+        }
+        .EndPayloadDrag(wx, wy) => {
+            let pl_opt = std.mem.replace(mut s.active_payload, .None)
+            let dt = s.drop_target
+            s.drop_target = .None
+            if pl_opt is .Some(pl) {
+                let final_dt = if dt == .None { compute_timeline_drop_target(s, pl, wx, wy) } else { dt }
+                match pl {
+                    .Transition(tk) => {
+                        match final_dt {
+                            .ClipEdgeIn { clip_id } => {
+                                let _ = s.bus.dispatch(mut s.project, .SetTransitionIn { clip_id: clip_id, spec: .Some(bs_core.TransitionSpec { kind: tk, duration_ms: 500 }) })
+                                s.selected_clip_id = .Some(clip_id)
+                                s.status_text = "Dropped Transition-In onto clip #${clip_id}"
+                            }
+                            .ClipEdgeOut { clip_id } => {
+                                let _ = s.bus.dispatch(mut s.project, .SetTransitionOut { clip_id: clip_id, spec: .Some(bs_core.TransitionSpec { kind: tk, duration_ms: 500 }) })
+                                s.selected_clip_id = .Some(clip_id)
+                                s.status_text = "Dropped Transition-Out onto clip #${clip_id}"
+                            }
+                            _ => {
+                                // Click fallback: apply Transition-In to selected clip
+                                if s.selected_clip_id is .Some(cid) {
+                                    let _ = s.bus.dispatch(mut s.project, .SetTransitionIn { clip_id: cid, spec: .Some(bs_core.TransitionSpec { kind: tk, duration_ms: 500 }) })
+                                    s.status_text = "Applied Transition-In to clip #${cid}"
+                                }
+                            }
+                        }
+                    }
+                    .Effect(ek, lut) => {
+                        let target_cid = match final_dt {
+                            .ClipBody { clip_id } => Option.Some(clip_id)
+                            _ => s.selected_clip_id
+                        }
+                        if target_cid is .Some(cid) {
+                            let _ = s.bus.dispatch(mut s.project, .AddEffect { clip_id: cid, effect: bs_core.EffectSpec { kind: ek, enabled: true, strength: 0.65, lut: lut } })
+                            s.selected_clip_id = .Some(cid)
+                            s.status_text = "Dropped FX onto clip #${cid}"
+                        }
+                    }
+                    .Behavior(bk) => {
+                        let target_cid = match final_dt {
+                            .ClipBody { clip_id } => Option.Some(clip_id)
+                            _ => s.selected_clip_id
+                        }
+                        if target_cid is .Some(cid) {
+                            let _ = s.bus.dispatch(mut s.project, .SetBehavior { clip_id: cid, spec: .Some(bs_core.BehaviorSpec { kind: bk, intensity: 1.0 }) })
+                            s.selected_clip_id = .Some(cid)
+                            s.status_text = "Dropped Behavior onto clip #${cid}"
+                        }
+                    }
+                    .Annotation(ak) => {
+                        let (tid, st_ms) = match final_dt {
+                            .TrackAt { track_id, time_ms } => (track_id, time_ms)
+                            _ => (1u64, s.playhead_ms)
+                        }
+                        let lbl = match ak {
+                            .CalloutBox => "Callout Box"
+                            .Arrow => "Pointer Arrow"
+                            .TextOverlay => "Title Overlay"
+                            .BlurBox => "Privacy Blur"
+                            .PixelateBox => "Pixelate Box"
+                            .HighlightSpot => "Highlight Spot"
+                            .Rectangle => "Rectangle"
+                            .Ellipse => "Ellipse"
+                        }
+                        let clip = bs_core.Clip {
+                            name: lbl.clone()
+                            kind: .Annotation(bs_core.AnnotationData { kind: ak, text: lbl })
+                            start_ms: st_ms
+                            duration_ms: 3000
+                            behavior: .Some(bs_core.BehaviorSpec { kind: .PopIn, intensity: 1.0 })
+                            label_color: 0xe0ae57u32
+                        }
+                        let _ = s.bus.dispatch(mut s.project, .AddClip { track_id: tid, clip: move clip })
+                        s.status_text = "Dropped annotation at ${st_ms}ms"
+                    }
+                    .MediaAsset(aid) => {
+                        if s.project.find_asset(aid) is .Some(a) {
+                            let (tid, st_ms) = match final_dt {
+                                .TrackAt { track_id, time_ms } => (track_id, time_ms)
+                                _ => (if a.kind == .Audio { 3u64 } else { 2u64 }, s.playhead_ms)
+                            }
+                            let clip = bs_core.Clip {
+                                name: a.name.clone()
+                                kind: .Media { asset_id: a.id }
+                                start_ms: st_ms
+                                duration_ms: a.duration_ms
+                                label_color: if a.kind == .Audio { 0x10b981u32 } else { 0x38bdf8u32 }
+                            }
+                            let _ = s.bus.dispatch(mut s.project, .AddClip { track_id: tid, clip: move clip })
+                            s.status_text = "Dropped ${a.name} at ${st_ms}ms"
+                        }
+                    }
+                }
+                s.viewport_dirty = true
+            }
+        }
+        .TimelineWheel(dx, dy, ctrl, shift) => {
+            if ctrl {
+                let factor: f32 = if dy < 0.0 { 1.15 } else { 0.87 }
+                s.timeline_zoom = std.num.clamp(s.timeline_zoom * factor, 0.25, 4.0)
+            } else if shift || std.f32.abs(dx) > std.f32.abs(dy) {
+                let delta = if std.f32.abs(dx) > 0.01 { dx } else { dy }
+                s.timeline_scroll_x = std.num.max(s.timeline_scroll_x + delta * 36.0, 0.0)
+            } else {
+                // Default wheel scrolls timeline horizontally when <= 4 tracks, vertically when more tracks exist
+                let track_count: u64 = match s.active_comp() {
+                    .Some(c) => c.tracks.len()
+                    .None => 0u64
+                }
+                // Up to 8 tracks fit without scrolling; for 9+ tracks, wheel scrolls vertically!
+                if track_count > 8u64 {
+                    let th = tl_track_h_for(track_count)
+                    let max_y = (track_count.to_f32() - 8.0) * th
+                    s.timeline_scroll_y = std.num.clamp(s.timeline_scroll_y - dy * 25.0, 0.0, std.num.max(max_y, 0.0))
+                } else {
+                    s.timeline_scroll_y = 0.0
+                    s.timeline_scroll_x = std.num.max(s.timeline_scroll_x + dy * 36.0, 0.0)
+                }
+            }
+        }
+        .Undo => {
+            if s.bus.undo(mut s.project) is .Some(lbl) {
+                s.status_text = "Undid: ${lbl}"
+            }
+        }
+        .Redo => {
+            if s.bus.redo(mut s.project) is .Some(lbl) {
+                s.status_text = "Redid: ${lbl}"
+            }
+        }
+        .SaveBshot => {
+            if pick_save_bshot() is .Some(dest) {
+                let ok = try {
+                    bs_core.save_bshot_atomic(dest, s.project)?
+                    true
+                } catch {
+                    std.sys.IoError { .. } => false
+                }
+                s.autosave_dirty = false
+                s.status_text = if ok { "Saved atomically -> ${dest}" } else { "Failed to save ${dest}" }
+            }
+        }
+        .LoadBshot => {
+            if pick_open_bshot() is .Some(src) {
+                let loaded = try {
+                    Option.Some(bs_core.load_bshot(src)?)
+                } catch {
+                    _ => .None
+                }
+                if loaded is .Some(proj) {
+                    let missing = bs_core.find_missing_media(proj)
+                    s.project = proj
+                    s.status_text = if missing.is_empty() {
+                        "Loaded ${src}"
+                    } else {
+                        "Loaded ${src} (${missing.len()} missing media - use Relink)"
+                    }
+                } else {
+                    s.status_text = "Failed to load ${src}"
+                }
+            }
+        }
+        .RecoverAutosave => {
+            if bs_core.load_autosave() is .Some(proj) {
+                s.project = proj
+                s.status_text = "Recovered crash-safe autosave!"
+            } else {
+                s.status_text = "No autosave recovery file found"
+            }
+        }
+        .RelinkAsset(aid) => {
+            if pick_media_file() is .Some(picked) {
+                let _ = s.bus.dispatch(mut s.project, .RelinkMedia { asset_id: aid, new_path: picked.clone() })
+                let _ = try { Option.Some(bs_media.import_media_file(picked.clone(), aid, mut s.cache)?) } catch { std.sys.IoError { .. } => .None }
+                s.status_text = "Relinked asset #${aid} -> ${picked}"
+            }
+        }
+        .DeleteMediaAsset(aid) => {
+            if s.bus.dispatch(mut s.project, .RemoveAsset { asset_id: aid }) {
+                s.selected_clip_id = .None
+                s.audio_need_flush = true
+                s.viewport_dirty = true
+                s.status_text = "Deleted media asset #${aid} (Ctrl+Z to undo)"
+            }
+        }
+        .SelectClip(cid) => {
+            s.selected_clip_id = .Some(cid)
+            s.status_text = "Selected clip #${cid}"
+        }
+        .SplitSelected => {
+            if s.selected_clip_id is .Some(cid) {
+                if s.bus.dispatch(mut s.project, .SplitClip { clip_id: cid, split_at_ms: s.playhead_ms }) {
+                    s.status_text = "Split clip #${cid} at ${s.playhead_ms}ms"
+                } else {
+                    s.status_text = "Move playhead inside selected clip to split"
+                }
+            }
+        }
+        .DeleteSelected => {
+            if s.selected_clip_id is .Some(cid) {
+                if s.bus.dispatch(mut s.project, .DeleteClip { clip_id: cid }) {
+                    s.selected_clip_id = .None
+                    s.audio_need_flush = true
+                    s.viewport_dirty = true
+                    s.status_text = "Deleted clip #${cid} (Ctrl+Z to undo)"
+                }
+            } else {
+                s.status_text = "Click a clip on the timeline first, then press Del / Backspace"
+            }
+        }
+        .RippleDeleteSelected => {
+            if s.selected_clip_id is .Some(cid) {
+                if s.bus.dispatch(mut s.project, .RippleDeleteClip { clip_id: cid }) {
+                    s.selected_clip_id = .None
+                    s.audio_need_flush = true
+                    s.viewport_dirty = true
+                    s.status_text = "Ripple-deleted clip #${cid} (Ctrl+Z to undo)"
+                }
+            } else {
+                s.status_text = "Click a clip on the timeline first, then press Shift+Del"
+            }
+        }
+        .NudgeClipLeft => {
+            if s.selected_clip() is .Some(c) {
+                let ns = if c.start_ms >= 500u64 { c.start_ms - 500u64 } else { 0u64 }
+                let _ = s.bus.dispatch(mut s.project, .MoveClip { clip_id: c.id, new_start_ms: ns })
+            }
+        }
+        .NudgeClipRight => {
+            if s.selected_clip() is .Some(c) {
+                let _ = s.bus.dispatch(mut s.project, .MoveClip { clip_id: c.id, new_start_ms: c.start_ms + 500u64 })
+            }
+        }
+        .TrimShorter => {
+            if s.selected_clip() is .Some(c) {
+                let nd = if c.duration_ms > 500u64 { c.duration_ms - 500u64 } else { 250u64 }
+                let _ = s.bus.dispatch(mut s.project, .TrimClip { clip_id: c.id, new_duration_ms: nd })
+            }
+        }
+        .TrimLonger => {
+            if s.selected_clip() is .Some(c) {
+                let _ = s.bus.dispatch(mut s.project, .TrimClip { clip_id: c.id, new_duration_ms: c.duration_ms + 500u64 })
+            }
+        }
+        .AddTrackVideo => {
+            let _ = s.bus.dispatch(mut s.project, .AddTrack { name: "Video Track", kind: .Video })
+            s.status_text = "Added Video Track"
+        }
+        .AddTrackAnnotation => {
+            let _ = s.bus.dispatch(mut s.project, .AddTrack { name: "Annotation Track", kind: .Annotation })
+            s.status_text = "Added Annotation Track"
+        }
+        .ToggleTrackMute(tid) => {
+            let _ = s.bus.dispatch(mut s.project, .ToggleTrackMute { track_id: tid })
+        }
+        .ToggleTrackLock(tid) => {
+            let _ = s.bus.dispatch(mut s.project, .ToggleTrackLock { track_id: tid })
+        }
+        .PreComposeSelected => {
+            if s.selected_clip_id is .Some(cid) {
+                if s.bus.dispatch(mut s.project, .CreatePreComp { name: "Pre-Comp", clip_ids: [cid] }) {
+                    s.status_text = "Created nested Pre-Composition"
+                }
+            }
+        }
+        .NudgePosX(dx) => {
+            if s.selected_clip() is .Some(c) {
+                let t = c.transform
+                t.x = t.x + dx.to_f64()
+                let _ = s.bus.dispatch(mut s.project, .SetClipTransform { clip_id: c.id, transform: t })
+            }
+        }
+        .NudgePosY(dy) => {
+            if s.selected_clip() is .Some(c) {
+                let t = c.transform
+                t.y = t.y + dy.to_f64()
+                let _ = s.bus.dispatch(mut s.project, .SetClipTransform { clip_id: c.id, transform: t })
+            }
+        }
+        .ScaleDelta(ds) => {
+            if s.selected_clip() is .Some(c) {
+                let t = c.transform
+                t.scale_x = std.num.clamp(t.scale_x + ds.to_f64() / 100.0, 0.1, 4.0)
+                t.scale_y = t.scale_x
+                let _ = s.bus.dispatch(mut s.project, .SetClipTransform { clip_id: c.id, transform: t })
+            }
+        }
+        .OpacityDelta(dop) => {
+            if s.selected_clip() is .Some(c) {
+                let t = c.transform
+                t.opacity = std.num.clamp(t.opacity + dop.to_f64() / 100.0, 0.0, 1.0)
+                let _ = s.bus.dispatch(mut s.project, .SetClipTransform { clip_id: c.id, transform: t })
+            }
+        }
+        .CycleBlendMode => {
+            if s.selected_clip() is .Some(c) {
+                let next_bm = match c.blend_mode {
+                    .Normal => bs_core.BlendMode.Multiply
+                    .Multiply => bs_core.BlendMode.Screen
+                    .Screen => bs_core.BlendMode.Overlay
+                    .Overlay => bs_core.BlendMode.SoftLight
+                    .SoftLight => bs_core.BlendMode.HardLight
+                    .HardLight => bs_core.BlendMode.Add
+                    .Add => bs_core.BlendMode.Difference
+                    .Difference => bs_core.BlendMode.Normal
+                }
+                let _ = s.bus.dispatch(mut s.project, .SetClipBlendMode { clip_id: c.id, blend_mode: next_bm })
+            }
+        }
+        .AddKeyframeAtPlayhead => {
+            if s.selected_clip() is .Some(c) {
+                let local_ms = if s.playhead_ms >= c.start_ms { s.playhead_ms - c.start_ms } else { 0u64 }
+                let _ = s.bus.dispatch(mut s.project, .AddKeyframe {
+                    clip_id: c.id
+                    prop: .ScaleX
+                    keyframe: bs_core.Keyframe { time_ms: local_ms, value: c.transform.scale_x, easing: .EaseInOut }
+                })
+                s.status_text = "Added keyframe at ${local_ms}ms"
+            }
+        }
+        .ToggleSafeGuides => {
+            let _ = s.bus.dispatch(mut s.project, .ToggleGuides {
+                show_safe: !s.project.guides.show_safe_guides
+                show_vertical_9x16: s.project.guides.show_vertical_9x16
+            })
+        }
+        .ToggleVerticalGuide => {
+            let _ = s.bus.dispatch(mut s.project, .ToggleGuides {
+                show_safe: s.project.guides.show_safe_guides
+                show_vertical_9x16: !s.project.guides.show_vertical_9x16
+            })
+        }
+        .SetImportPath(next) => {
+            s.import_path = next
+        }
+        .ImportFileFromDisk => {
+            if pick_media_file() is .Some(picked) {
+                s.import_path = picked.clone()
+                let new_id = s.project.alloc_id()
+                let imp = try {
+                    Option.Some(bs_media.import_media_file(picked, new_id, mut s.cache)?)
+                } catch {
+                    std.sys.IoError { .. } => .None
+                }
+                if imp is .Some(asset) {
+                    let nm = asset.name.clone()
+                    let _ = s.bus.dispatch(mut s.project, .ImportMedia { asset: move asset })
+                    s.status_text = "Imported ${nm} (Pure Blood)"
+                } else {
+                    s.status_text = "Could not read file: ${picked}"
+                }
+            } else {
+                s.status_text = "Import cancelled"
+            }
+        }
+        .AddAssetToTimeline(aid) => {
+            if s.project.find_asset(aid) is .Some(a) {
+                let track_id: u64 = if a.kind == .Audio { 3u64 } else { 2u64 }
+                let clip = bs_core.Clip {
+                    name: a.name.clone()
+                    kind: .Media { asset_id: a.id }
+                    start_ms: s.playhead_ms
+                    duration_ms: a.duration_ms
+                    label_color: if a.kind == .Audio { 0x7ccd8eu32 } else { 0x38bdf8u32 }
+                }
+                let _ = s.bus.dispatch(mut s.project, .AddClip { track_id: track_id, clip: move clip })
+                s.status_text = "Added ${a.name} to timeline at ${s.playhead_ms}ms"
+            }
+        }
+        .ImportDemoRevBundle => {
+            let new_clip = bs_core.Clip {
+                name: "Imported Rev Segment"
+                kind: .RevPackage(bs_core.RevPackageData {
+                    screen_asset_id: .Some(10u64)
+                    webcam_asset_id: .Some(11u64)
+                    layout: .PictureInPicture
+                    bg_preset: .SlateGrid
+                })
+                start_ms: s.playhead_ms
+                duration_ms: 4000
+                label_color: 0x38bdf8u32
+            }
+            let _ = s.bus.dispatch(mut s.project, .AddClip { track_id: 2u64, clip: move new_clip })
+            s.status_text = "Bundled new Rev package on V1"
+        }
+        .SetRevLayout(layout) => {
+            if s.selected_clip_id is .Some(cid) {
+                if s.bus.dispatch(mut s.project, .SetRevLayout { clip_id: cid, layout: layout }) {
+                    s.status_text = "Rev Layout -> ${bs_core.rev_layout_name(layout)}"
+                }
+            }
+        }
+        .SetRevBg(bg) => {
+            if s.selected_clip_id is .Some(cid) {
+                let _ = s.bus.dispatch(mut s.project, .SetRevBg { clip_id: cid, bg: bg })
+                s.status_text = "Updated Rev Studio Background"
+            }
+        }
+        .CycleRevRadius => {
+            if s.selected_clip() is .Some(c) {
+                if c.kind is .RevPackage(rev) {
+                    let next_r = if rev.corner_radius >= 28.0 { 0.0 } else { rev.corner_radius + 8.0 }
+                    let _ = s.bus.dispatch(mut s.project, .SetRevStyle {
+                        clip_id: c.id
+                        corner_radius: next_r
+                        padding_px: rev.padding_px
+                        shadow_strength: rev.shadow_strength
+                    })
+                }
+            }
+        }
+        .AddAnnotation(kind) => {
+            let lbl = match kind {
+                .CalloutBox => "Callout Box"
+                .Arrow => "Pointer Arrow"
+                .TextOverlay => "Title Overlay"
+                .BlurBox => "Privacy Blur"
+                .PixelateBox => "Pixelate Box"
+                .HighlightSpot => "Highlight Spot"
+                .Rectangle => "Rectangle"
+                .Ellipse => "Ellipse"
+            }
+            let clip = bs_core.Clip {
+                name: lbl.clone()
+                kind: .Annotation(bs_core.AnnotationData { kind: kind, text: lbl })
+                start_ms: s.playhead_ms
+                duration_ms: 3000
+                behavior: .Some(bs_core.BehaviorSpec { kind: .PopIn, intensity: 1.0 })
+                label_color: 0xe0ae57u32
+            }
+            let _ = s.bus.dispatch(mut s.project, .AddClip { track_id: 1u64, clip: move clip })
+            s.status_text = "Added annotation at ${s.playhead_ms}ms"
+        }
+        .ApplyTransitionIn(kind) => {
+            if s.selected_clip_id is .Some(cid) {
+                let _ = s.bus.dispatch(mut s.project, .SetTransitionIn {
+                    clip_id: cid
+                    spec: .Some(bs_core.TransitionSpec { kind: kind, duration_ms: 500 })
+                })
+                s.status_text = "Applied Transition-In (500ms)"
+            }
+        }
+        .ApplyBehavior(kind) => {
+            if s.selected_clip_id is .Some(cid) {
+                let _ = s.bus.dispatch(mut s.project, .SetBehavior {
+                    clip_id: cid
+                    spec: .Some(bs_core.BehaviorSpec { kind: kind, intensity: 1.0 })
+                })
+                s.status_text = "Applied Behavior preset"
+            }
+        }
+        .AddEffect(kind, lut) => {
+            if s.selected_clip_id is .Some(cid) {
+                let _ = s.bus.dispatch(mut s.project, .AddEffect {
+                    clip_id: cid
+                    effect: bs_core.EffectSpec { kind: kind, enabled: true, strength: 0.65, lut: lut }
+                })
+                s.status_text = "Added visual effect to clip #${cid}"
+            }
+        }
+        .ToggleEffect(eid) => {
+            if s.selected_clip_id is .Some(cid) {
+                let _ = s.bus.dispatch(mut s.project, .ToggleEffect { clip_id: cid, effect_id: eid })
+            }
+        }
+        .AddCaptionAtPlayhead => {
+            let cue = bs_core.CaptionCue {
+                start_ms: s.playhead_ms
+                end_ms: s.playhead_ms + 2500u64
+                text: "New Dynamic Caption"
+                style: .BoldSocial
+            }
+            let _ = s.bus.dispatch(mut s.project, .AddCaption { cue: move cue })
+            s.status_text = "Added caption at ${s.playhead_ms}ms"
+        }
+        .DeleteCaption(cid) => {
+            let _ = s.bus.dispatch(mut s.project, .DeleteCaption { caption_id: cid })
+        }
+        .RunSmartFocus => {
+            if s.selected_clip() is .Some(c) {
+                let plan = bs_ai.demo_smart_focus_for_clip(c.duration_ms, 1920u64, 1080u64)
+                let n = plan.times_ms.len()
+                let _ = s.bus.dispatch(mut s.project, .ApplySmartFocus {
+                    clip_id: c.id
+                    focus_times_ms: move plan.times_ms
+                    focus_x: move plan.focus_x
+                    focus_y: move plan.focus_y
+                    zoom_scale: plan.zoom_scale
+                })
+                s.status_text = "BloodSpark SmartFocus generated ${n} zoom keyframes!"
+            }
+        }
+        .RunExport(fmt) => {
+            let report = try {
+                bs_render.export_project(s.project, mut s.cache, "exports", s.playhead_ms, fmt)?
+            } catch {
+                _ => bs_render.ExportReport { summary: "Export failed" }
+            }
+            s.export_log = report.summary.clone()
+            s.status_text = report.summary
+        }
+        // M9: Interactive Viewport Gizmos (direct canvas drag & Shift-scale)
+        .ViewportDown(x, y, _w, _h, shift) => {
+            if s.selected_clip() is .Some(c) {
+                s.playing = false
+                if shift {
+                    s.bus.begin_drag(s.project, "Scale Clip")
+                    s.vp_drag = .ScaleLayer { clip_id: c.id, orig_scale: c.transform.scale_x, anchor_x: x }
+                } else {
+                    s.bus.begin_drag(s.project, "Move Clip on Canvas")
+                    s.vp_drag = .MoveLayer { clip_id: c.id, orig_x: c.transform.x, orig_y: c.transform.y, anchor_x: x, anchor_y: y }
+                }
+            }
+        }
+        .ViewportMove(x, y, w, h) => {
+            let sx = 1920.0 / std.num.max(w.to_f64(), 1.0)
+            let sy = 1080.0 / std.num.max(h.to_f64(), 1.0)
+            match s.vp_drag {
+                .None => {}
+                .MoveLayer { clip_id, orig_x, orig_y, anchor_x, anchor_y } => {
+                    if s.selected_clip() is .Some(c) && c.id == clip_id {
+                        let t = c.transform
+                        let nx = orig_x + (x - anchor_x).to_f64() * sx
+                        let ny = orig_y + (y - anchor_y).to_f64() * sy
+                        // Snap to canvas center within 18px
+                        t.x = if std.f64.abs(nx) < 18.0 { 0.0 } else { nx }
+                        t.y = if std.f64.abs(ny) < 18.0 { 0.0 } else { ny }
+                        let _ = bs_core.apply_command(mut s.project, .SetClipTransform { clip_id: clip_id, transform: t })
+                        s.viewport_dirty = true
+                    }
+                }
+                .ScaleLayer { clip_id, orig_scale, anchor_x } => {
+                    if s.selected_clip() is .Some(c) && c.id == clip_id {
+                        let t = c.transform
+                        let ns = std.num.clamp(orig_scale + (x - anchor_x).to_f64() * 0.005, 0.1, 4.0)
+                        t.scale_x = ns
+                        t.scale_y = ns
+                        let _ = bs_core.apply_command(mut s.project, .SetClipTransform { clip_id: clip_id, transform: t })
+                        s.viewport_dirty = true
+                    }
+                }
+            }
+        }
+        .ViewportUp => {
+            if !(s.vp_drag is .None) {
+                s.bus.commit_drag()
+                s.vp_drag = .None
+            }
+        }
+        // M15: Dock Mode, Pre-Comp Tabs, Null Objects, Parenting & Keyframe Lanes
+        .SetDockMode(dm) => s.dock_mode = dm
+        .SelectComp(cid) => {
+            s.project.active_comp_id = cid
+            s.selected_clip_id = .None
+            s.viewport_dirty = true
+        }
+        .AddNullObject => {
+            let null_clip = bs_core.Clip {
+                name: "Null Controller"
+                kind: .NullObject
+                start_ms: s.playhead_ms
+                duration_ms: 5000
+                label_color: 0xa855f7u32
+            }
+            let _ = s.bus.dispatch(mut s.project, .AddClip { track_id: 1u64, clip: move null_clip })
+            s.status_text = "Added Null Object controller"
+        }
+        .CycleClipParent => {
+            if s.selected_clip() is .Some(c) {
+                let ids: Vec<u64> = []
+                if s.active_comp() is .Some(comp) {
+                    for tr in comp.tracks {
+                        for other in tr.clips {
+                            if other.id != c.id { ids.push(other.id) }
+                        }
+                    }
+                }
+                let next_p: Option<u64> = match c.parent_clip_id {
+                    .None => if !ids.is_empty() { .Some(ids[0u64]) } else { .None }
+                    .Some(cur) => {
+                        let out: Option<u64> = .None
+                        for i in 0u64..ids.len() {
+                            if ids[i] == cur && i + 1u64 < ids.len() {
+                                out = .Some(ids[i + 1u64])
+                            }
+                        }
+                        out
+                    }
+                }
+                let _ = s.bus.dispatch(mut s.project, .SetClipParent { clip_id: c.id, parent_clip_id: next_p })
+            }
+        }
+        .AddPropKeyframe(prop) => {
+            if s.selected_clip() is .Some(c) {
+                let local_ms = if s.playhead_ms >= c.start_ms { s.playhead_ms - c.start_ms } else { 0u64 }
+                let cur_v = bs_core.eval_clip_prop(c, prop, local_ms)
+                let _ = s.bus.dispatch(mut s.project, .AddKeyframe {
+                    clip_id: c.id
+                    prop: prop
+                    keyframe: bs_core.Keyframe { time_ms: local_ms, value: cur_v, easing: .EaseInOut }
+                })
+                s.status_text = "Keyframed at ${local_ms}ms"
+            }
+        }
+        .CycleKeyframeEasing(prop, kf_idx) => {
+            if s.selected_clip() is .Some(c) {
+                for kt in c.keyframes {
+                    if kt.prop == prop && kf_idx < kt.keys.len() {
+                        let kf = kt.keys[kf_idx]
+                        let next_e = match kf.easing {
+                            .Linear => bs_core.Easing.EaseIn
+                            .EaseIn => bs_core.Easing.EaseOut
+                            .EaseOut => bs_core.Easing.EaseInOut
+                            .EaseInOut => bs_core.Easing.Hold
+                            .Hold => bs_core.Easing.Linear
+                        }
+                        let _ = s.bus.dispatch(mut s.project, .AddKeyframe {
+                            clip_id: c.id
+                            prop: prop
+                            keyframe: bs_core.Keyframe { time_ms: kf.time_ms, value: kf.value, easing: next_e }
+                        })
+                    }
+                }
+            }
+        }
+        // M16: Interactive Graph Editor (click/drag directly on curve to sculpt keyframe!)
+        .SetGraphProp(pr) => s.graph_prop = pr
+        .ToggleGraphMode => {
+            s.graph_mode = if s.graph_mode == .ValueGraph { .SpeedGraph } else { .ValueGraph }
+        }
+        .GraphCanvasDown(x, y, w, h) => {
+            if s.selected_clip() is .Some(c) {
+                s.bus.begin_drag(s.project, "Sculpt Graph Curve")
+                let dur = std.num.max(c.duration_ms, 1000u64)
+                let t_ms = (std.num.clamp(x / std.num.max(w, 1.0), 0.0, 1.0) * dur.to_f32()).to_u64()
+                let norm_y = 1.0 - std.num.clamp((y - 10.0) / std.num.max(h - 20.0, 1.0), 0.0, 1.0).to_f64()
+                let lo: f64 = -300.0
+                let hi: f64 = 300.0
+                match s.graph_prop {
+                    .ScaleX | .ScaleY => { lo = 0.2; hi = 2.5 }
+                    .Opacity => { lo = 0.0; hi = 1.0 }
+                    .Rotation => { lo = -180.0; hi = 180.0 }
+                    _ => {}
+                }
+                let val = lo + norm_y * (hi - lo)
+                s.graph_drag_kf = .Some(t_ms)
+                let _ = bs_core.apply_command(mut s.project, .AddKeyframe {
+                    clip_id: c.id
+                    prop: s.graph_prop
+                    keyframe: bs_core.Keyframe { time_ms: t_ms, value: val, easing: .EaseInOut }
+                })
+                s.viewport_dirty = true
+            }
+        }
+        .GraphCanvasMove(_x, y, _w, h) => {
+            if s.graph_drag_kf is .Some(t_ms) {
+                if s.selected_clip() is .Some(c) {
+                    let norm_y = 1.0 - std.num.clamp((y - 10.0) / std.num.max(h - 20.0, 1.0), 0.0, 1.0).to_f64()
+                    let lo: f64 = -300.0
+                    let hi: f64 = 300.0
+                    match s.graph_prop {
+                        .ScaleX | .ScaleY => { lo = 0.2; hi = 2.5 }
+                        .Opacity => { lo = 0.0; hi = 1.0 }
+                        .Rotation => { lo = -180.0; hi = 180.0 }
+                        _ => {}
+                    }
+                    let val = lo + norm_y * (hi - lo)
+                    let _ = bs_core.apply_command(mut s.project, .AddKeyframe {
+                        clip_id: c.id
+                        prop: s.graph_prop
+                        keyframe: bs_core.Keyframe { time_ms: t_ms, value: val, easing: .EaseInOut }
+                    })
+                    s.viewport_dirty = true
+                }
+            }
+        }
+        .GraphCanvasUp => {
+            if s.graph_drag_kf.is_some() {
+                s.bus.commit_drag()
+                s.graph_drag_kf = .None
+            }
+        }
+        // M10: Rev Multi-Stream Bundler
+        .CycleRevScreenAsset => {
+            if !s.project.media_bin.is_empty() {
+                s.rev_screen_idx = (s.rev_screen_idx + 1u64) % s.project.media_bin.len()
+            }
+        }
+        .CycleRevCamAsset => {
+            if !s.project.media_bin.is_empty() {
+                s.rev_cam_idx = (s.rev_cam_idx + 1u64) % s.project.media_bin.len()
+            }
+        }
+        .BundleCustomRevClip => {
+            let sid: Option<u64> = if s.rev_screen_idx < s.project.media_bin.len() { .Some(s.project.media_bin[s.rev_screen_idx].id) } else { .None }
+            let cid: Option<u64> = if s.rev_cam_idx < s.project.media_bin.len() { .Some(s.project.media_bin[s.rev_cam_idx].id) } else { .None }
+            let clip = bs_core.Clip {
+                name: "Bundled Rev Clip"
+                kind: .RevPackage(bs_core.RevPackageData {
+                    screen_asset_id: sid
+                    webcam_asset_id: cid
+                    layout: .PictureInPicture
+                    bg_preset: .MidnightGradient
+                })
+                start_ms: s.playhead_ms
+                duration_ms: 6000
+                label_color: 0x3b82f6u32
+            }
+            let _ = s.bus.dispatch(mut s.project, .AddClip { track_id: 2u64, clip: move clip })
+            s.status_text = "Bundled custom Rev multi-stream clip!"
+        }
+        // M12: Import .SRT / .VTT from disk via native OS file picker
+        .ImportSrtFromDisk => {
+            if pick_srt_file() is .Some(path) {
+                let txt = try { std.sys.Fs.read_text(path)? } catch { _ => "" }
+                if !txt.is_empty() && s.bus.dispatch(mut s.project, .ImportSrt { srt_text: move txt }) {
+                    s.status_text = "Imported captions from ${path}"
+                } else {
+                    s.status_text = "No valid SRT/VTT cues in ${path}"
+                }
+            }
+        }
+    }
+    if !ui_only {
+        s.viewport_dirty = true
+        s.autosave_dirty = true
+    }
+    move cmds
+}
+
+/// Maps global keyboard shortcuts (`EV_KEY`) into `Msg` actions when no modal text input is active.
+priv fn map_shortcut_key(code: i32, ctrl: bool, shift: bool, s: StudioState) -> Option<Msg> {
+    if code == ui.engine.HOST_KEY_ESCAPE {
+        if s.shortcuts_open { return .Some(.ToggleShortcuts) }
+        if s.cmd_palette_open { return .Some(.ToggleCmdPalette) }
+        if s.export_sheet_open { return .Some(.CloseExportSheet) }
+        return .None
+    }
+    if s.cmd_palette_open || s.export_sheet_open { return .None }
+
+    let ch = if code >= 65i32 && code <= 90i32 { code + 32i32 } else { code }
+
+    if ctrl {
+        if ch == 122i32 { return if shift { .Some(.Redo) } else { .Some(.Undo) } } // Ctrl+Z / Ctrl+Shift+Z
+        if ch == 121i32 { return .Some(.Redo) }                                     // Ctrl+Y
+        if ch == 115i32 { return .Some(.SaveBshot) }                                // Ctrl+S
+        if ch == 111i32 { return .Some(.LoadBshot) }                                // Ctrl+O
+        if ch == 105i32 { return .Some(.ImportFileFromDisk) }                       // Ctrl+I
+        if ch == 107i32 { return .Some(.ToggleCmdPalette) }                         // Ctrl+K
+        if ch == 61i32 || ch == 43i32 { return .Some(.ViewportZoomDelta(1.0)) }     // Ctrl+= / Ctrl++
+        if ch == 45i32 { return .Some(.ViewportZoomDelta(-1.0)) }                   // Ctrl+-
+        if ch == 48i32 { return .Some(.ViewportZoomReset) }                         // Ctrl+0
+        return .None
+    }
+
+    if code == 32i32 { return .Some(.TogglePlay) }                                  // Space
+    if code == ui.engine.HOST_KEY_LEFT { return .Some(.StepFrameBack) }             // Left Arrow
+    if code == ui.engine.HOST_KEY_RIGHT { return .Some(.StepFrameForward) }         // Right Arrow
+    if code == ui.engine.HOST_KEY_HOME { return .Some(.SeekTo(0u64)) }              // Home
+    if code == ui.engine.HOST_KEY_DELETE || code == ui.engine.HOST_KEY_BACKSPACE || code == 127i32 || code == 8i32 {
+        return if shift { .Some(.RippleDeleteSelected) } else { .Some(.DeleteSelected) }
+    }
+    if ch == 120i32 { return if shift { .Some(.RippleDeleteSelected) } else { .Some(.DeleteSelected) } } // X (Delete)
+    if ch == 106i32 { return .Some(.ShuttleReverse) }                               // J
+    if ch == 107i32 { return .Some(.TogglePlay) }                                   // K
+    if ch == 108i32 { return .Some(.ShuttleFast) }                                  // L
+    if ch == 115i32 { return .Some(.SplitSelected) }                                // S
+    if ch == 118i32 { return .Some(.SetCanvasTool(0u8)) }                           // V (Select)
+    if ch == 104i32 { return .Some(.SetCanvasTool(1u8)) }                           // H (Hand)
+    if ch == 99i32 { return .Some(.SetCanvasTool(2u8)) }                            // C (Crop)
+    if ch == 109i32 { return .Some(.ToggleMasterMute) }                             // M (Mute)
+    if ch == 103i32 { return .Some(.ToggleSafeGuides) }                             // G (Safe Guides)
+    if ch == 112i32 { return .Some(.ToggleProperties) }                             // P (Properties)
+    if ch == 48i32 { return .Some(.ViewportZoomReset) }                             // 0 (Fit Preview)
+    if ch == 61i32 || ch == 43i32 { return .Some(.ZoomTimelineIn) }                 // = / +
+    if ch == 45i32 { return .Some(.ZoomTimelineOut) }                               // -
+    if ch == 63i32 || (ch == 47i32 && shift) { return .Some(.ToggleShortcuts) }     // ?
+    .None
+}
+
+priv fn poll_studio_inputs(
+    mut sh: ui.Window,
+    wait_ms: u64,
+    mut ev: [ui.engine.HostEvent],
+    mut scene: ui.Scene<Msg>,
+    mut state: StudioState,
+    text: ui.OutlineText
+) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+    if scene.quit { return false }
+    let n = sh.poll_window(wait_ms, mut ev, mut scene, text)
+    for i in 0u64..n {
+        let k = ev[i].kind
+        if k == ui.engine.EV_KEY || k == ui.engine.EV_TEXT {
+            let mods = ui.engine.mac_mods(ev[i].mods)
+            let ctrl = mods.ctrl || mods.cmd
+            let key_code = if k == ui.engine.EV_TEXT { ev[i].b } else { ev[i].a }
+            if map_shortcut_key(key_code, ctrl, mods.shift, state) is .Some(msg) {
+                let sink = ui.dispatch_prepare(mut scene)
+                let sink2 = on(mut state, move msg, move sink)
+                ui.dispatch_enqueue(mut scene, move sink2)
+                scene.invalidate()
+                continue
+            }
+        }
+        let (drv, pump) = ui.engine.RouteDriver.begin_step(mut sh, ev[i], mut scene)
+        let done = false
+        defer { if !done { drv.abort(mut scene) } }
+        loop {
+            match move pump {
+                .Done => break
+                .Draw => {
+                    draw(state, mut scene.draft)
+                    let (next_d, next_p) = ui.engine.RouteDriver.after_step_draw(move drv, mut sh, mut scene)
+                    drv = move next_d
+                    pump = move next_p
+                }
+                .On { msg } => {
+                    let sink = ui.dispatch_prepare(mut scene)
+                    let sink2 = on(mut state, move msg, move sink)
+                    ui.dispatch_enqueue(mut scene, move sink2)
+                    pump = drv.after_on(mut scene)
+                }
+            }
+        }
+        done = true
+        if !drv.alive() { return false }
+    }
+    true
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, bs_media.WinAudio } {
+        let sh = ui.Window.open(
+            1440.0, 880.0, "Vamplay",
+            ui.tokens.Theme.Dark,
+            ui.SurfaceMode.Standard { min_w_pt: 1024.0, min_h_pt: 680.0 }
+        )
+        if !sh.is_open() { return 2u8 }
+        defer sh.close()
+
+        let audio = bs_media.AudioPlayer.new(48000u64)
+        let _ = audio.start()
+        defer audio.stop()
+
+        let scene = ui.Scene.open<Msg>(4096u64, 1440.0, 880.0)
+        let state = StudioState.new_blank()
+        let text = ui.OutlineText {}
+        let ev_buf: Vec<ui.engine.HostEvent> = Vec.filled(64u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0i32, b: 0i32, t_ns: 0u64 })
+
+        while sh.is_open() {
+            if state.playing {
+                let now = std.perf.now_ns()
+                let dt = if state.last_tick_ns > 0u64 && now > state.last_tick_ns { now - state.last_tick_ns } else { 0u64 }
+                state.last_tick_ns = now
+                let prev_ph = state.playhead_ms
+                state.advance_playback_ns(dt)
+                if state.playhead_ms < prev_ph && state.playback_rate > 0.0 {
+                    state.audio_cursor_ms = state.playhead_ms
+                    state.audio_need_flush = true
+                }
+            }
+
+            // Real-time 48kHz stereo audio streaming via WinMM 4-buffer ring queue
+            if state.audio_need_flush {
+                audio.flush()
+                state.audio_cursor_ms = state.playhead_ms
+                state.audio_need_flush = false
+            }
+            if state.playing && !state.master_muted && audio.open {
+                let _ = audio.reclaim_done()
+                let comp_dur: u64 = match state.active_comp() {
+                    .Some(c) => std.num.max(c.duration_ms, 1000u64)
+                    .None => 15000u64
+                }
+                // Keep 3 x 50ms (150ms) buffered ahead in the OS audio driver for crackle-free playback
+                while audio.in_flight_count() < 3u64 {
+                    let (pcm, bars) = bs_media.mix_audio_window(state.project, state.cache, state.audio_cursor_ms, 2400u64, 48000u64)
+                    state.live_meter = bars
+                    if !audio.push_samples(pcm.view_of()) { break }
+                    state.audio_cursor_ms = (state.audio_cursor_ms + 50u64) % comp_dur
+                }
+            } else if !state.playing {
+                let _ = audio.reclaim_done()
+            }
+
+            if state.viewport_dirty || state.viewport_img.is_none() {
+                let (pw, ph) = preview_dims(state.preview_res)
+                let t0 = std.perf.now_ns()
+                let frame = bs_render.render_frame(state.project, state.playhead_ms, pw, ph, mut state.cache)
+                state.viewport_img = sh.replace_image(state.viewport_img, frame.pixels.view_of(), frame.width, frame.height)
+                state.last_render_us = (std.perf.now_ns() - t0) / 1000u64
+                state.viewport_dirty = false
+            }
+
+            // M7: Crash-safe background autosave every 30s when project has unsaved mutations
+            if state.autosave_dirty {
+                let now_as = std.perf.now_ns()
+                if state.last_autosave_ns == 0u64 || (now_as > state.last_autosave_ns && now_as - state.last_autosave_ns > 30_000_000_000u64) {
+                    let _ = try { bs_core.write_autosave(state.project)? } catch { std.sys.IoError { .. } => () }
+                    state.last_autosave_ns = now_as
+                    state.autosave_dirty = false
+                }
+            }
+
+            let kind = scene.step_host_with(state, mut sh, draw)
+            let _ = sh.present(mut scene, kind, state.playing)
+
+            let wait_ms = if state.playing { 16u64 } else { 60u64 }
+            let alive = poll_studio_inputs(mut sh, wait_ms, mut ev_buf, mut scene, mut state, text)
+            if !alive { break }
+        }
+        0u8
+    }
+}
+
+test "headless studio state command flow" {
+    provide { std.sys.Host } {
+        let s = StudioState.new()
+        let cmds = ui.Cmds.new<Msg>()
+        cmds = on(mut s, .SetRevLayout(.VerticalSocial9x16), move cmds)
+        cmds = on(mut s, .RunSmartFocus, move cmds)
+        cmds = on(mut s, .AddAnnotation(.BlurBox), move cmds)
+        assert s.bus.can_undo()
+        cmds = on(mut s, .Undo, move cmds)
+        assert s.bus.can_redo()
+
+        // M8 interactive timeline scrub, drag-move, wheel scroll, and cross-panel drag-and-drop
+        cmds = on(mut s, .TimelineRulerDown(240.0), move cmds)
+        assert s.playhead_ms == 3000u64
+        cmds = on(mut s, .TimelinePointerUp, move cmds)
+        cmds = on(mut s, .TimelineWheel(0.0, 2.0, false, true), move cmds)
+        assert s.timeline_scroll_x > 0.0
+
+        // Reset scroll and drop a Transition onto the right half of clip #20 (0..7000ms on track index 1)
+        s.timeline_scroll_x = 0.0
+        s.timeline_zoom = 1.0
+        s.tl_canvas_rect = ui.Rect { x: 100.0, y: 600.0, w: 1200.0, h: 200.0 }
+        // Track index 1 => y in [652..704], clip #20 right half => x = 100 + 450 = 550
+        cmds = on(mut s, .StartPayloadDrag(.Transition(.Dissolve), 50.0, 200.0), move cmds)
+        cmds = on(mut s, .MovePayloadDrag(550.0, 675.0), move cmds)
+        assert s.drop_target == .ClipEdgeOut { clip_id: 20u64 }
+        cmds = on(mut s, .EndPayloadDrag(550.0, 675.0), move cmds)
+        assert s.project.compositions[0u64].tracks[1u64].clips[0u64].transition_out.is_some()
+        let _ = move cmds
+    }
+}
+
+test "m9 m10 m15 m16 viewport gizmo rev bundler parenting null and graph editor" {
+    provide { std.sys.Host } {
+        let s = StudioState.new()
+        let cmds = ui.Cmds.new<Msg>()
+
+        // M9: Viewport direct transform drag on selected clip #20
+        let x0 = s.project.compositions[0u64].tracks[1u64].clips[0u64].transform.x
+        cmds = on(mut s, .ViewportDown(100.0, 100.0, 640.0, 360.0, false), move cmds)
+        cmds = on(mut s, .ViewportMove(160.0, 130.0, 640.0, 360.0), move cmds)
+        cmds = on(mut s, .ViewportUp, move cmds)
+        assert s.project.compositions[0u64].tracks[1u64].clips[0u64].transform.x > x0
+
+        // M15: Add Null Object, parent clip #20, switch to Keyframe Lanes + Nested Pre-Comp
+        let clip_count_before = s.project.compositions[0u64].tracks[0u64].clips.len()
+        cmds = on(mut s, .AddNullObject, move cmds)
+        assert s.project.compositions[0u64].tracks[0u64].clips.len() == clip_count_before + 1u64
+        cmds = on(mut s, .CycleClipParent, move cmds)
+        assert s.project.compositions[0u64].tracks[1u64].clips[0u64].parent_clip_id.is_some()
+        cmds = on(mut s, .SetDockMode(.Keyframes), move cmds)
+        assert s.dock_mode == .Keyframes
+        cmds = on(mut s, .PreComposeSelected, move cmds)
+        assert s.project.compositions.len() >= 2u64
+        cmds = on(mut s, .SelectComp(1u64), move cmds)
+        assert s.project.active_comp_id == 1u64
+
+        // M16: Graph Editor sculpting (Value & Speed curves)
+        cmds = on(mut s, .SetDockMode(.GraphEditor), move cmds)
+        cmds = on(mut s, .ToggleGraphMode, move cmds)
+        assert s.graph_mode == .SpeedGraph
+        let target_id = s.project.compositions[0u64].tracks[1u64].clips[0u64].id
+        cmds = on(mut s, .SelectClip(target_id), move cmds)
+        cmds = on(mut s, .GraphCanvasDown(120.0, 40.0, 600.0, 180.0), move cmds)
+        cmds = on(mut s, .GraphCanvasMove(120.0, 20.0, 600.0, 180.0), move cmds)
+        cmds = on(mut s, .GraphCanvasUp, move cmds)
+        assert s.project.compositions[0u64].tracks[1u64].clips[0u64].keyframes.len() > 0u64
+
+        let _ = move cmds
+    }
+}

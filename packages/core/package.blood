@@ -1,0 +1,5 @@
+/// Bloodshot Studio Core: Declarative Project Graph, .bshot persistence, Keyframes, Rev Packages, Captions, Command Bus & Undo/Redo.
+Package {
+    name: "bs_core"
+    version: "0.1.0"
+}

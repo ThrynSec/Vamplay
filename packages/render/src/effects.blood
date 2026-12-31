@@ -1,0 +1,294 @@
+namespace bs_render
+
+// M6: Production 2D Compositor Effects, Separable Gaussian Blur, .cube 3D LUTs,
+// Chroma Keying (with Spill Suppression), Device Frame, and Bilinear Affine Rotation.
+
+/// 3D Color Lookup Table parsed from a standard Adobe/DaVinci `.cube` file.
+pub struct CubeLut3D {
+    pub size: u64 = 0
+    /// Flat `size * size * size * 3` floats in `[0.0, 1.0]` ordered by R fastest, then G, then B.
+    pub data: Vec<f32> = []
+}
+
+/// Parses a standard `.cube` 3D LUT text file in 100% Pure Blood.
+pub fn parse_cube_lut(text: str) -> Option<CubeLut3D> {
+    let size: u64 = 0
+    let data: Vec<f32> = []
+    for raw_line in text.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() || line.starts_with("#") || line.starts_with("TITLE") || line.starts_with("DOMAIN_") {
+            continue
+        }
+        if line.starts_with("LUT_3D_SIZE") {
+            let parts = line.split(" ")
+            if parts.len() >= 2u64 {
+                let sz = try { std.num.parse_u64(parts[parts.len() - 1u64].trim())? } catch { _ => 0u64 }
+                size = sz
+            }
+            continue
+        }
+        let toks = line.split(" ")
+        let vals: Vec<f32> = []
+        for t in toks {
+            let s = t.trim()
+            if s.is_empty() { continue }
+            let parsed = try { Option.Some(std.num.parse_f64(s)?) } catch { _ => .None }
+            if parsed is .Some(v) {
+                vals.push(std.num.clamp(v, 0.0, 1.0).to_f32())
+            }
+        }
+        if vals.len() >= 3u64 {
+            data.push(vals[0u64])
+            data.push(vals[1u64])
+            data.push(vals[2u64])
+        }
+    }
+    if size >= 2u64 && data.len() >= size * size * size * 3u64 {
+        .Some(CubeLut3D { size: size, data: move data })
+    } else {
+        .None
+    }
+}
+
+/// Applies a `.cube` 3D LUT with trilinear interpolation to `frame` at blend `strength` [0..1].
+pub fn apply_cube_lut(mut f: bs_media.RgbaFrame, lut: CubeLut3D, strength: f64) {
+    let sz = lut.size
+    if sz < 2u64 || lut.data.len() < sz * sz * sz * 3u64 { return }
+    let st = std.num.clamp(strength, 0.0, 1.0)
+    if st <= 0.004 { return }
+    let max_i = (sz - 1u64).to_f64()
+    let n = f.width * f.height
+
+    for i in 0u64..n {
+        let idx = i * 4u64
+        let rf = (f.pixels[idx].to_f64() / 255.0) * max_i
+        let gf = (f.pixels[idx + 1u64].to_f64() / 255.0) * max_i
+        let bf = (f.pixels[idx + 2u64].to_f64() / 255.0) * max_i
+
+        let r0 = std.num.min(rf.to_u64(), sz - 1u64)
+        let g0 = std.num.min(gf.to_u64(), sz - 1u64)
+        let b0 = std.num.min(bf.to_u64(), sz - 1u64)
+        let r1 = std.num.min(r0 + 1u64, sz - 1u64)
+        let g1 = std.num.min(g0 + 1u64, sz - 1u64)
+        let b1 = std.num.min(b0 + 1u64, sz - 1u64)
+
+        let dr = rf - r0.to_f64()
+        let dg = gf - g0.to_f64()
+        let db = bf - b0.to_f64()
+
+        // Trilinear sample across the 8 cube corners (channel loop 0..3)
+        for ch in 0u64..3u64 {
+            let c000 = lut.data[((b0 * sz + g0) * sz + r0) * 3u64 + ch].to_f64()
+            let c100 = lut.data[((b0 * sz + g0) * sz + r1) * 3u64 + ch].to_f64()
+            let c010 = lut.data[((b0 * sz + g1) * sz + r0) * 3u64 + ch].to_f64()
+            let c110 = lut.data[((b0 * sz + g1) * sz + r1) * 3u64 + ch].to_f64()
+            let c001 = lut.data[((b1 * sz + g0) * sz + r0) * 3u64 + ch].to_f64()
+            let c101 = lut.data[((b1 * sz + g0) * sz + r1) * 3u64 + ch].to_f64()
+            let c011 = lut.data[((b1 * sz + g1) * sz + r0) * 3u64 + ch].to_f64()
+            let c111 = lut.data[((b1 * sz + g1) * sz + r1) * 3u64 + ch].to_f64()
+
+            let c00 = c000 + (c100 - c000) * dr
+            let c10 = c010 + (c110 - c010) * dr
+            let c01 = c001 + (c101 - c001) * dr
+            let c11 = c011 + (c111 - c011) * dr
+            let c0 = c00 + (c10 - c00) * dg
+            let c1 = c01 + (c11 - c01) * dg
+            let lut_v = c0 + (c1 - c0) * db
+
+            let orig = f.pixels[idx + ch].to_f64() / 255.0
+            let mixed = orig + (lut_v - orig) * st
+            f.pixels[idx + ch] = std.num.clamp(mixed * 255.0, 0.0, 255.0).to_u8()
+        }
+    }
+}
+
+/// Fast 2-pass separable box/Gaussian approximation blur inside `[rx, ry, rw, rh]` (M6 Privacy BlurBox).
+pub fn apply_gaussian_blur_region(mut f: bs_media.RgbaFrame, rx: i64, ry: i64, rw: i64, rh: i64, radius: u64) {
+    if rw <= 2 || rh <= 2 { return }
+    let rad = std.num.clamp(radius, 2u64, 18u64)
+    let x0 = std.num.max(rx, 0).to_u64()
+    let y0 = std.num.max(ry, 0).to_u64()
+    let x1 = std.num.min((rx + rw).to_u64(), f.width)
+    let y1 = std.num.min((ry + rh).to_u64(), f.height)
+    if x1 <= x0 || y1 <= y0 { return }
+
+    let bw = x1 - x0
+    let bh = y1 - y0
+    let tmp: Vec<u8> = Vec.filled(bw * bh * 4u64, 255u8)
+
+    // Pass 1: Horizontal sliding average into `tmp`
+    for y in y0..y1 {
+        let ly = y - y0
+        for x in x0..x1 {
+            let lx = x - x0
+            let sx0 = if x > x0 + rad { x - rad } else { x0 }
+            let sx1 = std.num.min(x + rad + 1u64, x1)
+            let cnt = std.num.max(sx1 - sx0, 1u64)
+            let sr: u64 = 0
+            let sg: u64 = 0
+            let sb: u64 = 0
+            for sx in sx0..sx1 {
+                let sidx = (y * f.width + sx) * 4u64
+                sr = sr + f.pixels[sidx].to_u64()
+                sg = sg + f.pixels[sidx + 1u64].to_u64()
+                sb = sb + f.pixels[sidx + 2u64].to_u64()
+            }
+            let tidx = (ly * bw + lx) * 4u64
+            tmp[tidx] = (sr / cnt).to_u8()
+            tmp[tidx + 1u64] = (sg / cnt).to_u8()
+            tmp[tidx + 2u64] = (sb / cnt).to_u8()
+        }
+    }
+
+    // Pass 2: Vertical sliding average back into `f`
+    for y in y0..y1 {
+        let ly = y - y0
+        let sy0 = if ly > rad { ly - rad } else { 0u64 }
+        let sy1 = std.num.min(ly + rad + 1u64, bh)
+        let cnt = std.num.max(sy1 - sy0, 1u64)
+        for x in x0..x1 {
+            let lx = x - x0
+            let sr: u64 = 0
+            let sg: u64 = 0
+            let sb: u64 = 0
+            for sy in sy0..sy1 {
+                let tidx = (sy * bw + lx) * 4u64
+                sr = sr + tmp[tidx].to_u64()
+                sg = sg + tmp[tidx + 1u64].to_u64()
+                sb = sb + tmp[tidx + 2u64].to_u64()
+            }
+            let didx = (y * f.width + x) * 4u64
+            f.pixels[didx] = (sr / cnt).to_u8()
+            f.pixels[didx + 1u64] = (sg / cnt).to_u8()
+            f.pixels[didx + 2u64] = (sb / cnt).to_u8()
+        }
+    }
+}
+
+/// Green-screen Chroma Keying + Spill Suppression (M6).
+/// Replaces green-screen background pixels with studio dark backdrop and suppresses green edge spill.
+pub fn apply_chroma_key(mut f: bs_media.RgbaFrame, strength: f64) {
+    let thresh = std.num.clamp(1.0 - strength * 0.65, 0.15, 0.85)
+    let n = f.width * f.height
+    for i in 0u64..n {
+        let idx = i * 4u64
+        let r = f.pixels[idx].to_f64() / 255.0
+        let g = f.pixels[idx + 1u64].to_f64() / 255.0
+        let b = f.pixels[idx + 2u64].to_f64() / 255.0
+        let max_rb = std.num.max(r, b)
+        let green_excess = g - max_rb
+        if green_excess > thresh * 0.35 {
+            // Keyed out -> dark studio background
+            f.pixels[idx] = 14u8
+            f.pixels[idx + 1u64] = 18u8
+            f.pixels[idx + 2u64] = 26u8
+        } else if green_excess > 0.05 {
+            // Green spill suppression on subject edges
+            let clamped_g = std.num.min(g, max_rb + 0.04)
+            f.pixels[idx + 1u64] = std.num.clamp(clamped_g * 255.0, 0.0, 255.0).to_u8()
+        }
+    }
+}
+
+/// Draws a sleek studio Browser/Laptop Device Frame bezel around `frame`.
+pub fn draw_device_frame(mut f: bs_media.RgbaFrame) {
+    let bar_h = std.num.max(f.height / 18u64, 14u64)
+    let border_w = std.num.max(f.width / 160u64, 3u64)
+    // Top window chrome bar
+    for y in 0u64..bar_h {
+        let row_off = y * f.width * 4u64
+        for x in 0u64..f.width {
+            let idx = row_off + x * 4u64
+            f.pixels[idx] = 28u8
+            f.pixels[idx + 1u64] = 32u8
+            f.pixels[idx + 2u64] = 40u8
+            f.pixels[idx + 3u64] = 255u8
+        }
+    }
+    // Traffic light dots (red, amber, green)
+    let dot_r = std.num.max((bar_h / 4u64).to_i64(), 3)
+    let cy = (bar_h / 2u64).to_i64()
+    draw_ellipse(mut f, dot_r * 2, cy - dot_r, dot_r * 2, dot_r * 2, bs_core.Rgba8.rgb(232u8, 96u8, 91u8), 1.0)
+    draw_ellipse(mut f, dot_r * 5, cy - dot_r, dot_r * 2, dot_r * 2, bs_core.Rgba8.rgb(224u8, 174u8, 87u8), 1.0)
+    draw_ellipse(mut f, dot_r * 8, cy - dot_r, dot_r * 2, dot_r * 2, bs_core.Rgba8.rgb(124u8, 205u8, 142u8), 1.0)
+
+    // Left/Right/Bottom metallic bezel
+    for y in bar_h..f.height {
+        let row_off = y * f.width * 4u64
+        let is_bot = y + border_w >= f.height
+        for x in 0u64..f.width {
+            if is_bot || x < border_w || x + border_w >= f.width {
+                let idx = row_off + x * 4u64
+                f.pixels[idx] = 28u8
+                f.pixels[idx + 1u64] = 32u8
+                f.pixels[idx + 2u64] = 40u8
+                f.pixels[idx + 3u64] = 255u8
+            }
+        }
+    }
+}
+
+/// Blits `src` onto `dst` with bilinear interpolation and arbitrary 2D rotation (`rot_deg`) around center `(cx, cy)`.
+pub fn blit_rotated_bilinear(
+    mut dst: bs_media.RgbaFrame,
+    src: bs_media.RgbaFrame,
+    cx: f64, cy: f64,
+    out_w: f64, out_h: f64,
+    rot_deg: f64,
+    opacity: f64
+) {
+    if src.width == 0u64 || src.height == 0u64 || out_w <= 1.0 || out_h <= 1.0 { return }
+    let rad = rot_deg * 0.017453292519943295
+    let cos_a = std.f64.cos(-rad)
+    let sin_a = std.f64.sin(-rad)
+    let half_w = out_w * 0.5
+    let half_h = out_h * 0.5
+    let bound = std.f64.sqrt(half_w * half_w + half_h * half_h)
+
+    let x0 = std.num.max((cx - bound).to_i64(), 0).to_u64()
+    let y0 = std.num.max((cy - bound).to_i64(), 0).to_u64()
+    let x1 = std.num.min((cx + bound + 1.0).to_u64(), dst.width)
+    let y1 = std.num.min((cy + bound + 1.0).to_u64(), dst.height)
+    let a255 = std.num.clamp((opacity * 255.0).to_u64(), 0u64, 255u64)
+    if a255 == 0u64 { return }
+    let inv = 255u64 - a255
+
+    let sw_max = (src.width - 1u64).to_f64()
+    let sh_max = (src.height - 1u64).to_f64()
+
+    for y in y0..y1 {
+        let dy = y.to_f64() - cy
+        let row_off = y * dst.width * 4u64
+        for x in x0..x1 {
+            let dx = x.to_f64() - cx
+            let lx = dx * cos_a - dy * sin_a + half_w
+            let ly = dx * sin_a + dy * cos_a + half_h
+            if lx < 0.0 || lx >= out_w || ly < 0.0 || ly >= out_h { continue }
+
+            let sx = (lx / out_w) * sw_max
+            let sy = (ly / out_h) * sh_max
+            let ix0 = std.num.min(sx.to_u64(), src.width - 1u64)
+            let iy0 = std.num.min(sy.to_u64(), src.height - 1u64)
+            let ix1 = std.num.min(ix0 + 1u64, src.width - 1u64)
+            let iy1 = std.num.min(iy0 + 1u64, src.height - 1u64)
+            let fx = sx - ix0.to_f64()
+            let fy = sy - iy0.to_f64()
+            let ifx = 1.0 - fx
+            let ify = 1.0 - fy
+
+            let i00 = (iy0 * src.width + ix0) * 4u64
+            let i10 = (iy0 * src.width + ix1) * 4u64
+            let i01 = (iy1 * src.width + ix0) * 4u64
+            let i11 = (iy1 * src.width + ix1) * 4u64
+            let didx = row_off + x * 4u64
+
+            for ch in 0u64..3u64 {
+                let top = src.pixels[i00 + ch].to_f64() * ifx + src.pixels[i10 + ch].to_f64() * fx
+                let bot = src.pixels[i01 + ch].to_f64() * ifx + src.pixels[i11 + ch].to_f64() * fx
+                let sv = std.num.clamp(top * ify + bot * fy, 0.0, 255.0).to_u64()
+                dst.pixels[didx + ch] = ((sv * a255 + dst.pixels[didx + ch].to_u64() * inv) >> 8u64).to_u8()
+            }
+            dst.pixels[didx + 3u64] = 255u8
+        }
+    }
+}
